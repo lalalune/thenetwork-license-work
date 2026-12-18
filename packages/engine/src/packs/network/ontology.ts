@@ -285,7 +285,7 @@ export function parseOntologyTags(facets: readonly Facet[]): ParsedOntologyTags 
   return out;
 }
 
-const NON_NETWORK_TAG = /^(?:want_|(?:romance|dating|dating_preference|slop)(?:$|:)|hv:conn:dating$)/i;
+const NON_NETWORK_TAG = /^(?:want_|(?:romance|(?:love|dating)(?:_preference)?|slop)(?:$|:)|hv:conn:(?:love|dating)$)/i;
 
 const projectEvidence: NonNullable<Ontology["projectEvidence"]> = (snapshot, canonical) => {
   const members = new Map(snapshot.members.map(m => [m.id, m]));
@@ -296,7 +296,7 @@ const projectEvidence: NonNullable<Ontology["projectEvidence"]> = (snapshot, can
       facets.push(f);
       continue;
     }
-    if (f.sensitive !== undefined || f.tags.some(t => /^lane:date$/i.test(t.trim()))) continue;
+    if (f.sensitive !== undefined || f.tags.some(t => /^lane:(?:love|date)$/i.test(t.trim()))) continue;
     if (f.observedAt !== undefined && !observedTimeAllowed(f.source === "google_calendar", f.observedAt, snapshot.now)) continue;
     if (f.provenance === "connected_source" || (f.source && f.source !== "chat" && f.source !== "vouch")) {
       if (!f.confirmedByMember) continue;

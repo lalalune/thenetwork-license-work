@@ -76,7 +76,7 @@ test("scoped Cofounder search keeps the requester and both exact grants on its d
 });
 
 test.each([
-  { details: undefined }, { app: undefined }, { app: "peon" }, { status: "closed" }, { horizonDays: 0 },
+  { details: undefined }, { app: undefined }, { app: "career" }, { status: "closed" }, { horizonDays: 0 },
 ] satisfies Partial<Intent>[])("a peer with an ineligible Cofounder request cannot match: %j", changes => {
   const input = cofounderPair();
   input.intents[1] = { ...input.intents[1]!, ...changes };
@@ -90,7 +90,7 @@ test.each([
 test("a private or cross-app skill cannot make the reciprocal Cofounder exchange", () => {
   const input = cofounderPair();
   input.facets = input.facets.map(f => f.kind !== "offer" ? f
-    : f.memberId === "asker" ? { ...f, app: "peon" } : { ...f, scope: "agent_private" });
+    : f.memberId === "asker" ? { ...f, app: "career" } : { ...f, scope: "agent_private" });
   expect(match(input).proposals).toEqual([]);
 });
 
@@ -136,12 +136,17 @@ test("a professional introduction ignores dating-only records and unrelated tags
       ? ["want_romance", "romance:seeks:man", ...f.tags] : [...f.tags, "romance:seeks:man", "want_romance"] }));
     for (const member of input.members) {
       facets.push(
-        facet(member.id, -1, "interest", "Dating only", ["lane:Date", "software"]),
-        facet(member.id, -2, "interest", "Only in the dating app", ["dating_preference:monogamous"]),
+        facet(member.id, -1, "interest", "Dating only", ["lane:Love", "software"]),
+        facet(member.id, -2, "interest", "Only in the dating app", ["love_preference:monogamous"]),
         facet(member.id, -3, "offer", "Volunteer for a running group", ["lane:Friend", "running"]),
+        facet(member.id, -4, "interest", "Old dating profile", ["lane:Date", "software"]),
       );
     }
-    expect(match({ ...input, facets }).proposals).toEqual(reference);
+    const result = match({ ...input, facets });
+    expect(result.proposals).toEqual(reference);
+    for (const tag of ["lane:love", "lane:date", "love_preference:monogamous", "want_romance", "romance:seeks:man"]) {
+      expect(result.w.tagPostings.has(tag)).toBe(false);
+    }
   }
 });
 
@@ -152,7 +157,7 @@ test("imported evidence changes a work match only after confirmation and while c
   expect(match({ ...input, facets: imported }).proposals).toHaveLength(1);
   for (const changes of [
     { confirmedByMember: false }, { validTo: input.now - 1 }, { observedAt: input.now + DAY },
-    { app: "peon" }, { sensitive: "health" }, { scope: "agent_private" },
+    { app: "career" }, { sensitive: "health" }, { scope: "agent_private" },
   ] satisfies Partial<Facet>[]) {
     const result = match({ ...input, facets: imported.map(f => ({ ...f, ...changes })) });
     expect(result.proposals, JSON.stringify(changes)).toEqual([]);
@@ -164,7 +169,7 @@ test("imported evidence changes a work match only after confirmation and while c
 });
 
 test("future and cross-app requests cannot create an introduction", () => {
-  for (const changes of [{ app: "peon" }, { createdAt: emptyInput().now + 1 }] satisfies Partial<Intent>[]) {
+  for (const changes of [{ app: "career" }, { createdAt: emptyInput().now + 1 }] satisfies Partial<Intent>[]) {
     const input = workPair("Meet others in my field", "Meet others in my field", changes);
     expect(match(input).proposals).toEqual([]);
   }
@@ -194,7 +199,7 @@ test("engineAsks offers one private clarification only for a current, eligible, 
     input.intents.push({
       id: "request-" + id, memberId: id, objective: id === "general" ? "Make new friends" : "Try something specific on private avenue",
       category: id === "romance" ? "romance" : "social", status: "active", horizonDays: 14,
-      createdAt: input.now - (id === "expired" ? 14 : 1) * DAY, app: id === "foreign" ? "peon" : "ntwrk",
+      createdAt: input.now - (id === "expired" ? 14 : 1) * DAY, app: id === "foreign" ? "career" : "ntwrk",
     });
   }
   input.facets.push(facet("known", 0, "interest", "Hiking", ["hiking"]));

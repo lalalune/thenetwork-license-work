@@ -1,7 +1,7 @@
 // The cost ledger (mvp-plan item 12; docs/deploy.md section 7.3). What the backend spends, estimated
 // per event, per app and per day, in network.cost_ledger (migration 0020). The service wraps the
 // paid calls it makes with this module; the backend's ops tick adds the daily accruals and checks the
-// budgets (deploy/backend/ops.ts).
+// budgets (apps/backend/ops.ts).
 //
 //   kind           what is counted                                   price (USD, env override)
 //   otp_verify     one Twilio Verify code sent (a phone login)        0.058   COST_TWILIO_VERIFY_USD
@@ -22,17 +22,17 @@
 // The member conversation remains in Eliza; the service-side onboarding reader stays rules-only.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import type { SQL } from "../../core/src/runtime/postgres.ts";
+import type { SQL } from "@thenetwork/core/runtime/postgres";
 import {
   costAccrualDaysPerMonth, costAmountWithFloor, costBudgetIsEnabled, costMicrosPerUsd, costOverrideValid,
   dailyCostIncludesLine, defaultBlooioLines, defaultClefPhotoMicros, defaultSmsMicros, defaultTwilioVerifyMicros,
   llmAttemptIsPriced, meteredPhotoQuantity, otpCostBasis, photoRaterIsMetered, photoResultIsBillable, relayCostBasis,
-} from "../../core/src/generated/costLedger.ts";
+} from "@thenetwork/core/rules/costLedger";
 import type { Clock } from "@thenetwork/core";
 import type { ClientOptions, FallbackInfo, ResponseInfo, TrajectorySpanMeta } from "@thenetwork/core";
-import type { AppId, AppInfo } from "../../platform/src/apps.ts";
-import type { OtpProvider } from "../../platform/src/otp.ts";
-import { retryParts, withRetry, type PhotoRater } from "../../platform/src/photos.ts";
+import { isAppId, publicAppId, type AppId, type AppInfo } from "@thenetwork/platform/apps";
+import type { OtpProvider } from "@thenetwork/platform/otp";
+import { retryParts, withRetry, type PhotoRater } from "@thenetwork/platform/photos";
 import { estimateRelayClefTokens, relayClefCost, type RelayClefEvent } from "../../engine/src/relayClef.ts";
 
 export type CostKind =
@@ -93,9 +93,13 @@ export function costRatesFromEnv(env: Env = process.env): CostRates {
 
 /** Daily budgets: COST_BUDGET_DAILY_USD for everything, COST_BUDGET_DAILY_USD_<APP> per app (optional). */
 export interface CostBudgets { daily?: number; byApp: Partial<Record<CostApp, number>> }
-export function costBudgetsFromEnv(env: Env = process.env, apps: readonly string[] = ["ntwrk", "slop", "peon", "friends", "shared"]): CostBudgets {
+export function costBudgetsFromEnv(env: Env = process.env, apps: readonly string[] = ["ntwrk", "love", "career", "friendship", "shared"]): CostBudgets {
   const byApp: Partial<Record<CostApp, number>> = {};
-  for (const a of apps) { const v = num(env, `COST_BUDGET_DAILY_USD_${a.toUpperCase()}`); if (v !== undefined) byApp[a as CostApp] = v; }
+  for (const a of apps) {
+    const v = num(env, `COST_BUDGET_DAILY_USD_${a.toUpperCase()}`)
+      ?? (isAppId(a) ? num(env, `COST_BUDGET_DAILY_USD_${publicAppId(a).toUpperCase()}`) : undefined);
+    if (v !== undefined) byApp[a as CostApp] = v;
+  }
   return { daily: num(env, "COST_BUDGET_DAILY_USD"), byApp };
 }
 
@@ -201,7 +205,7 @@ export class CostLedger {
    * three rows): the price of one photo times the photos sent (Clef: 0.0017 USD for a member's 4
    * photos). A refusal (null: not a verified adult) reached nothing and costs nothing; an error is counted.
    */
-  meterRater(r: PhotoRater, app: AppId = "slop"): PhotoRater {
+  meterRater(r: PhotoRater, app: AppId = "love"): PhotoRater {
     if (!photoRaterIsMetered(r.id)) return r;
     const parts = retryParts(r);
     if (parts) return withRetry(this.meterRater(parts.inner, app), parts.options);

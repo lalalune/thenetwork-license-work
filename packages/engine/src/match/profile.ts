@@ -1,5 +1,5 @@
 import {
-  ALLOW_USER_STATED_CULTURAL_PREF, buildTagBitmasks, buildTagIdfTable, isBusinessDomain, isDatingDomain,
+  ALLOW_USER_STATED_CULTURAL_PREF, buildTagBitmasks, buildTagIdfTable, isCareerDomain, isLoveDomain,
   isFriendshipDomain, projectTagsForLane, tagComplementPostings,
   type Category, type City, type EntityMask, type Facet, type MemberId, type StructuredTagRecord, type TagIdfTable, type TagLaneContext,
 } from "@thenetwork/core";
@@ -83,7 +83,7 @@ export interface MatchProfile {
 }
 
 const LANE_CATEGORY: Readonly<Record<MatchLane, Category>> = {
-  Friend: "social", Date: "romance", Cofounder: "professional", Intro: "professional",
+  Friend: "social", Love: "romance", Cofounder: "professional", Intro: "professional",
   Hire: "professional", Gig: "professional", Mentor: "professional", Invest: "professional", Exchange: "help",
 };
 export const laneCategory = (lane: MatchLane): Category => LANE_CATEGORY[lane];
@@ -139,15 +139,9 @@ function internTags(tagSet: ReadonlySet<string>): TagInterner {
   };
 }
 
-const canonicalDomainTag = (tag: string): string => {
-  if (tag.startsWith("slop:")) return `dating:${tag.slice(5)}`;
-  if (tag.startsWith("peon:")) return `business:${tag.slice(5)}`;
-  if (tag.startsWith("friends:")) return `friendship:${tag.slice(8)}`;
-  return tag;
-};
-const normalTags = (tags: readonly string[]): string[] => tags.map(t => canonicalDomainTag(t.trim().toLowerCase())).filter(t => t.length > 0);
+const normalTags = (tags: readonly string[]): string[] => tags.map(t => t.trim().toLowerCase()).filter(t => t.length > 0);
 const packLaneApp = (packId: string): string =>
-  isDatingDomain(packId) ? "slop" : isBusinessDomain(packId) ? "peon" : isFriendshipDomain(packId) ? "friends" : packId;
+  isLoveDomain(packId) ? "love" : isCareerDomain(packId) ? "career" : isFriendshipDomain(packId) ? "friendship" : packId;
 
 interface Draft {
   readonly entity: MatchEntity; readonly id: EntityId; readonly key: string;

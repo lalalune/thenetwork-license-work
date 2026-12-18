@@ -1,12 +1,13 @@
 import { expect, test } from "vitest";
-import { DATA_DIR } from "../../../scripts/synthetic/common.ts";
-import { datingSnapshot } from "../../../scripts/synthetic/dating.ts";
-import { loadPersonas, loadPublic, toSnapshot } from "../../../scripts/synthetic/load.ts";
-import { offerTags } from "../../../scripts/synthetic/offer.ts";
+import { DATA_DIR } from "../synthetic/common.ts";
+import { datingSnapshot } from "../synthetic/dating.ts";
+import { loadPersonas, loadPublic, toSnapshot } from "../synthetic/load.ts";
+import { offerTags } from "../synthetic/offer.ts";
 import { canBeMatched } from "../../core/src/policy.ts";
 import { runEngine } from "../../engine/src/index.ts";
-import { slopPack, SLOP_ENGINE_CONFIG } from "../../engine/src/packs/dating/index.ts";
+import { lovePack, LOVE_ENGINE_CONFIG } from "../../engine/src/packs/love/index.ts";
 import { buildSnapshot } from "../src/snapshot.ts";
+import { desireById } from "../src/taxonomy.ts";
 
 test("a disclosed offer gets only tags supported by the offer", () => {
   expect(offerTags("I can organize a hike, but cannot help you move")).toEqual(["hiking"]);
@@ -27,9 +28,22 @@ test("interviews survive both snapshot paths without birth records or offline ar
   for (const snapshot of [direct, sim]) {
     const seen = snapshot.facets.filter(f => f.id.includes(":interview:")).map(f => [f.id, f.value]);
     expect(seen.sort()).toEqual(interviews.sort());
+    expect(snapshot.facets.filter(f => f.kind === "goal" && f.tags.includes("friendship"))).toHaveLength(4);
+    expect(snapshot.intents.some(i => i.details?.includes("tags: friendship"))).toBe(true);
+    expect(snapshot.intents.some(i => /tags: friends\b/.test(i.details ?? ""))).toBe(false);
     expect(JSON.stringify(snapshot)).not.toMatch(/"(?:profile|birth|sunSign|risingSign|trueAge|ascendantLongitude|localTime|portrait|illustration)":/);
   }
   expect(data.facets.filter(f => f.kind === "offer" && String(f.tags) !== String(offerTags(f.value)))).toEqual([]);
+}, 60000);
+
+test("the corpus uses the engine vocabulary for both stated and underlying wants", async () => {
+  const people = await loadPersonas();
+  const stated = people.flatMap(p => p.public.statedIntents.map(i => i.desireId));
+  const underlying = people.flatMap(p => p.hidden.desires.map(d => d.id));
+  for (const ids of [stated, underlying]) {
+    expect(ids).toEqual(expect.arrayContaining(["love", "new_friendship", "parent_friendship"]));
+    expect([...new Set(ids.filter(id => !desireById.has(id)))]).toEqual([]);
+  }
 }, 60000);
 
 test("the corpus replay preserves chat consent, uncertainty and observation times", async () => {
@@ -100,9 +114,11 @@ test("the separate dating replay requires adult enrollment and only uses app-spe
   const dates = await datingSnapshot(direct, DATA_DIR);
   expect(dates.members).toHaveLength(119);
   expect(dates.members.every(m => canBeMatched(m.age) && m.prefs.romanceOptIn && !m.connectedSources)).toBe(true);
+  expect(dates.members.every(m => m.apps?.length === 1 && m.apps[0] === "love")).toBe(true);
+  expect(dates.facets.filter(f => f.kind === "preference" && f.tags.some(tag => tag.startsWith("love:goal:")))).toHaveLength(dates.members.length);
   expect(dates.facets.every(f => f.id.startsWith(f.memberId + ":date:"))).toBe(true);
   expect(dates.edges.every(e => e.type === "blocked")).toBe(true);
-  const { proposals } = await runEngine(dates, { ...SLOP_ENGINE_CONFIG, seed: 1 }, { pack: slopPack });
+  const { proposals } = await runEngine(dates, { ...LOVE_ENGINE_CONFIG, seed: 1 }, { pack: lovePack });
   const active = new Set(dates.members.filter(m => m.state !== "paused").map(m => m.id));
   expect(proposals.length).toBeGreaterThan(0);
   expect(proposals.every(p => p.participants.length === 2 && p.participants.every(id => active.has(id)))).toBe(true);
