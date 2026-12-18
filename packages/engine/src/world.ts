@@ -262,7 +262,7 @@ export class World {
       this.input = input;
       const retained = new Set(input.facets);
       for (const f of source) {
-        if (retained.has(f) || !validityIncludes(f, this.now)) continue;
+        if (retained.has(f) && validityIncludes(f, this.now) && f.scope !== "agent_private" && f.scope !== "opportunity_specific") continue;
         const id = C(f.memberId);
         const values = withheld.get(id) ?? [];
         values.push(f.value, ...f.tags);

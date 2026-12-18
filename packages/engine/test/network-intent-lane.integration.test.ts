@@ -7,6 +7,7 @@ import { runEngine } from "../src/engine.ts";
 import { explain } from "../src/explain.ts";
 import { buildPassContext } from "../src/packs/network/judgeContext.ts";
 import { intentToCapability, warmPath } from "../src/packs/network/generators.ts";
+import { slotOverlapScore } from "../src/scoring.ts";
 import { baseMember, emptyInput, facet } from "../src/testkit.ts";
 import type { EngineInput } from "../src/types.ts";
 import { World } from "../src/world.ts";
@@ -172,6 +173,52 @@ test("future and cross-app requests cannot create an introduction", () => {
   for (const changes of [{ app: "career" }, { createdAt: emptyInput().now + 1 }] satisfies Partial<Intent>[]) {
     const input = workPair("Meet others in my field", "Meet others in my field", changes);
     expect(match(input).proposals).toEqual([]);
+  }
+});
+
+test("unconfirmed guesses and profile-learning records alone cannot ground introductions", () => {
+  const input = workPair("Meet others in my field", "Meet others in my field");
+  const inferred = input.facets.map(f => ({ ...f, source: "chat", provenance: "inferred", scope: "matchable",
+    inferred: true, confirmedByMember: false } as const));
+  for (const changes of [
+    {}, { source: undefined, inferred: undefined }, { provenance: "said" },
+    { source: "gmail", confirmedByMember: true }, { source: "google_calendar", confirmedByMember: true },
+  ] satisfies Partial<Facet>[]) {
+    const result = match({ ...input, facets: inferred.map(f => ({ ...f, ...changes })) });
+    expect(result.proposals, JSON.stringify(changes)).toEqual([]);
+    expect(result.w.tagPostings.has("software")).toBe(false);
+  }
+  const confirmed = inferred.map(f => ({ ...f, confirmedByMember: true }));
+  expect(match({ ...input, facets: confirmed }).proposals).toHaveLength(1);
+  const learning = confirmed.map(f => ({ ...f, id: "source-suggestion:" + f.id }));
+  expect(match({ ...input, facets: learning }).proposals).toEqual([]);
+});
+
+test("a private veto survives even when its text is excluded from every judgment", () => {
+  const input = workPair("Meet others in my field", "Meet others in my field");
+  const foreign = facet("partner", 15, "boundary", "Oboequartets", ["lane:Love", "dealbreaker:unrelated"], "matchable");
+  const unconfirmed = { ...facet("partner", 16, "boundary", "Kayaktrips", ["lane:Intro"], "shareable"),
+    provenance: "inferred" as const, confirmedByMember: false };
+  input.facets.push(foreign, unconfirmed,
+    facet("partner", 17, "preference", "Ballroomworkshops", ["lane:Friend"], "matchable"),
+    facet("partner", 18, "fact", "Treasurehunts", ["lane:Intro"], "agent_private"),
+    facet("partner", 19, "boundary", "No work talk at dinner", ["lane:Intro"], "agent_private"),
+    { ...facet("partner", 20, "boundary", "Discgolf", ["lane:Intro"], "agent_private"), validTo: input.now - 1 },
+  );
+  for (const m of input.members) input.facets.push(facet(m.id, 21, "availability_pattern", "Monday", ["free:mon_eve"], "agent_private"));
+  const { w, proposals } = match(input);
+  const intro = proposals.find(p => p.lane === "Intro")!;
+  expect(w.get("partner")!.dealbreakers).toContain("unrelated");
+  expect(slotOverlapScore(w, intro.participants)).toBeUndefined();
+  const withheld = ["Oboequartets", "Kayaktrips", "Ballroomworkshops", "Treasurehunts", "Discgolf"];
+  for (const mode of ["public", "compact", "matchable", "private"] as const) {
+    const packet = JSON.stringify(buildPassContext(w, intro, mode).context);
+    for (const text of withheld) expect(packet).not.toContain(text);
+    expect(packet.includes("No work talk at dinner")).toBe(mode === "private");
+  }
+  for (const text of withheld) {
+    const why = { asker: "You can discuss " + text };
+    expect(explain(w, intro, undefined, why).explanations.asker).not.toContain(text);
   }
 });
 

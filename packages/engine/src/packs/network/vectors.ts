@@ -225,16 +225,20 @@ const COMPLEMENT_PARTNERS: ReadonlyMap<string, readonly string[]> = (() => {
 
 type LaneMember = LaneRole & { readonly memberId: MemberId };
 
+export function facetFitsLane(f: Facet, member?: LaneRole): boolean {
+  const tagged = taggedRole(f.tags);
+  return !tagged || (tagged.lane === member?.lane && (!tagValue(f.tags, "side") || tagged.side === member.side));
+}
+
 export function laneFacets(w: World, member: LaneMember): readonly Facet[] {
-  const { memberId, lane, side } = member;
+  const { memberId, lane } = member;
   const key = membershipId(memberId, member);
   const cache = cacheOf(w).facets;
   const found = cache.get(key);
   if (found) return found;
   const goals = goalWants(w, memberId);
   const facets = (w.get(memberId)?.match ?? []).filter(f => {
-    const tagged = taggedRole(f.tags);
-    if (tagged && (tagged.lane !== lane || (tagValue(f.tags, "side") && tagged.side !== side))) return false;
+    if (!facetFitsLane(f, member)) return false;
     const goal = goals.get(f.id);
     if (goal && !wantHas(goal, member)) return false;
     return lane !== "Cofounder" || standingFacetReadable(f.scope, f.provenance, f.confirmedByMember === true,

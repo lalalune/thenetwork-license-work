@@ -118,7 +118,7 @@ function memberSlotMask(w: World, id: MemberId): number {
     for (const f of w.input.facets) {
       if (f.validTo !== undefined && f.validTo < w.now) continue;
       if (f.validFrom !== undefined && f.validFrom > w.now) continue;
-      if (f.scope === "opportunity_specific") continue;
+      if (f.scope === "opportunity_specific" || (w.pack.id === "ntwrk" && f.scope === "agent_private")) continue;
       const isAvail = f.kind === "availability_pattern";
       const hasSlotTag = f.tags.some(t => {
         const low = t.toLowerCase();

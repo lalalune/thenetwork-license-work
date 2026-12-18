@@ -175,6 +175,7 @@ describe("core engine matchmaking criteria upgrades", () => {
     );
     input.facets.push(
       { id: "inf1", memberId: "u1", kind: "interest", value: "pottery", tags: ["pottery"], scope: "shareable", confidence: 0.5, provenance: "inferred" },
+      { id: "inf2", memberId: "u1", kind: "interest", value: "pottery", tags: ["pottery"], scope: "shareable", confidence: 0.5, provenance: "inferred", confirmedByMember: true },
       { id: "av1", memberId: "u1", kind: "availability_pattern", value: "mon_eve", tags: ["free:mon_eve"], scope: "matchable", confidence: 1, provenance: "said" },
       { id: "av2", memberId: "u2", kind: "availability_pattern", value: "mon_eve", tags: ["free:mon_eve"], scope: "matchable", confidence: 1, provenance: "said" },
       { id: "av3", memberId: "u3", kind: "availability_pattern", value: "thu_eve", tags: ["free:thu_eve"], scope: "matchable", confidence: 1, provenance: "said" },
@@ -209,7 +210,9 @@ describe("core engine matchmaking criteria upgrades", () => {
       evidence: { u1: ["inf1"], u2: [] },
     };
     const cZero = computeComponents(w, zeroEvCand);
-    const cInf = computeComponents(w, inferredEvCand);
+    const unconfirmed = computeComponents(w, inferredEvCand);
+    expect(unconfirmed.confidence).toBe(cZero.confidence);
+    const cInf = computeComponents(w, { ...inferredEvCand, evidence: { u1: ["inf2"], u2: [] } });
     expect(cZero.confidence).toBeLessThan(cInf.confidence);
 
     const cOverlap = computeComponents(w, { ...zeroEvCand, window: { start: NOW + DAY, end: NOW + 3 * DAY } });

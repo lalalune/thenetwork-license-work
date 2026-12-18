@@ -1,4 +1,4 @@
-import { extractMemberRedLines, type Category, type EdgeType, type Facet, type Intent } from "@thenetwork/core";
+import { extractMemberRedLines, type Category, type EdgeType, type Facet, type Intent, type Member } from "@thenetwork/core";
 import { observedTimeAllowed } from "../../../../core/src/generated/profileSuggestionReview.ts";
 import type { EngineConfig } from "../../config.ts";
 import type { MemberConstraints, Ontology } from "../../pack.ts";
@@ -287,22 +287,34 @@ export function parseOntologyTags(facets: readonly Facet[]): ParsedOntologyTags 
 
 const NON_NETWORK_TAG = /^(?:want_|(?:romance|(?:love|dating)(?:_preference)?|slop)(?:$|:)|hv:conn:(?:love|dating)$)/i;
 
+export function networkEvidenceAllowed(f: Facet, member: Member | undefined, now: number): boolean {
+  if ((f.app ?? "ntwrk") !== "ntwrk" || f.sensitive !== undefined || f.tags.some(t => /^lane:(?:love|date)$/i.test(t.trim()))) return false;
+  if ((f.kind === "boundary" || f.kind === "preference") && f.tags.some(t => NON_NETWORK_TAG.test(t.trim()))) return false;
+  if (f.source === "gmail" || f.source === "google_calendar" || f.id.startsWith("source-suggestion:")) return false;
+  if (f.observedAt !== undefined && !observedTimeAllowed(false, f.observedAt, now)) return false;
+  if ((f.inferred || f.provenance === "inferred") && !f.confirmedByMember) return false;
+  if (f.provenance === "connected_source" || (f.source && f.source !== "chat" && f.source !== "vouch")) {
+    if (!f.confirmedByMember) return false;
+    const sources = member?.connectedSources;
+    if (sources && !sources.some(s => s.source === f.source && (s.status === "connected" || s.status === "confirmed"))) return false;
+  }
+  return true;
+}
+
 const projectEvidence: NonNullable<Ontology["projectEvidence"]> = (snapshot, canonical) => {
   const members = new Map(snapshot.members.map(m => [m.id, m]));
   const facets: Facet[] = [];
   for (const f of snapshot.facets) {
     if ((f.app ?? "ntwrk") !== "ntwrk") continue;
-    if (f.kind === "boundary" || f.kind === "preference" || f.scope === "agent_private" || f.scope === "opportunity_specific") {
+    if (f.scope === "agent_private" || f.scope === "opportunity_specific") {
       facets.push(f);
       continue;
     }
-    if (f.sensitive !== undefined || f.tags.some(t => /^lane:(?:love|date)$/i.test(t.trim()))) continue;
-    if (f.observedAt !== undefined && !observedTimeAllowed(f.source === "google_calendar", f.observedAt, snapshot.now)) continue;
-    if (f.provenance === "connected_source" || (f.source && f.source !== "chat" && f.source !== "vouch")) {
-      if (!f.confirmedByMember) continue;
-      const sources = members.get(canonical(f.memberId))?.connectedSources;
-      if (sources && !sources.some(s => s.source === f.source && (s.status === "connected" || s.status === "confirmed"))) continue;
+    if (f.kind === "boundary" || f.kind === "preference") {
+      facets.push({ ...f, scope: "agent_private" });
+      continue;
     }
+    if (!networkEvidenceAllowed(f, members.get(canonical(f.memberId)), snapshot.now)) continue;
     const tags = f.tags.filter(t => !NON_NETWORK_TAG.test(t.trim()));
     if (f.tags.length === tags.length) facets.push(f);
     else if (tags.length) facets.push({ ...f, tags, embedding: undefined });

@@ -10,8 +10,8 @@
 //   "matchable" pass 2 judge-v3 (the engine default): pass 3's context with every fact's basis,
 //               source, confidence and age, minus private context and history, plus a redacted
 //               private-boundary flag. Refs = attending people only.
-//   "private"   pass 3 (deep review): the full context, including agent_private facts (canary-like
-//               tokens redacted) for internal judgment only.
+//   "private"   pass 3 (deep review): Network private context is limited to applicable
+//               safety boundaries (canary-like tokens redacted) for internal judgment only.
 //
 // None of them ever contains hidden truth, names, member ids or labels. JSON key order is part of
 // the prompt bytes (and therefore of the evals cache key): do not reorder fields.
@@ -20,7 +20,8 @@ import { DAY } from "@thenetwork/core";
 import { standingIntentDeadline, standingIntentLive } from "../../../../core/src/standing-intent.ts";
 import { buildExchangeJudgeContext } from "../../exchange.ts";
 import { laneProfile } from "../../filters.ts";
-import { laneFacets, laneIntent } from "./vectors.ts";
+import { networkEvidenceAllowed } from "./ontology.ts";
+import { facetFitsLane, laneFacets, laneIntent } from "./vectors.ts";
 import { validityIncludes } from "../../interval.ts";
 import { basisOf, boundaryRelevance, evidenceTag, isHypothesis, redactPrivate, scrubIds, STALE_DAYS, type EvidenceBasis } from "../../judgeCommon.ts";
 import type { Candidate } from "../../types.ts";
@@ -69,15 +70,21 @@ const everyone = (c: { participants: MemberId[]; via?: MemberId }) => [...c.part
 
 function reviewEvidence(w: World, c: Candidate) {
   const lane = c.lane;
-  if (w.pack.id !== "ntwrk" || !lane) return undefined;
-  const profiles = new Map(c.participants.map(id => [id, laneProfile(w, c, id, lane)]));
+  if (w.pack.id !== "ntwrk") return undefined;
+  const profiles = new Map(c.participants.map(id => [id, lane && laneProfile(w, c, id, lane)]));
   return {
     permitsFacet(f: Facet): boolean {
-      if (f.kind === "boundary" || f.kind === "preference" || f.kind === "availability_pattern") return true;
-      const profile = profiles.get(w.canonical(f.memberId));
+      const id = w.canonical(f.memberId);
+      const profile = profiles.get(id);
+      if (!facetFitsLane(f, profile)) return false;
+      if (f.scope === "agent_private") {
+        return f.kind === "boundary" && networkEvidenceAllowed(f, w.get(id)?.m, w.now);
+      }
+      if (!lane || f.kind === "availability_pattern") return true;
       return !!profile && laneFacets(w, profile).some(allowed => allowed.id === f.id);
     },
     permitsIntent(it: Intent): boolean {
+      if (!lane) return true;
       const profile = profiles.get(w.canonical(it.memberId));
       return !!profile && laneIntent(w, profile, it);
     },
@@ -157,7 +164,7 @@ export function buildPublicView(snap: WorldSnapshot, cfg: ScreenConfig, o: Publi
       if (!list) { list = []; publicFacetsById.set(f.memberId, list); }
       list.push(f);
     }
-    if (boundaryFacetsById && f.kind === "boundary") {
+    if (boundaryFacetsById && f.kind === "boundary" && validityIncludes(f, now) && cfg.evidence?.permitsFacet(f) !== false) {
       let list = boundaryFacetsById.get(f.memberId);
       if (!list) { list = []; boundaryFacetsById.set(f.memberId, list); }
       list.push(f.value);
@@ -465,7 +472,8 @@ export function buildDeepContext(w: World, c: Candidate, o: DeepContextOptions =
       network: { warm_ties: mi.degree },
       history: { category_declines: declines },
       // Internal judgment only. Canary-like tokens are redacted so they can never be echoed.
-      private_context_never_quote: all.filter(f => f.scope === "agent_private").map(f => ({ field: f.kind, value: redactPrivate(scrub(f.value)) })),
+      private_context_never_quote: all.filter(f => f.scope === "agent_private" && evidence?.permitsFacet(f) !== false)
+        .map(f => ({ field: f.kind, value: redactPrivate(scrub(f.value)) })),
     };
   });
 

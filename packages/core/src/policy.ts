@@ -214,17 +214,19 @@ const RELAY_MINOR_AGE_WORDS = "one|two|three|four|five|six|seven|eight|nine|ten|
 const RELAY_AGE_APPROXIMATION = "(?:almost|nearly|turning|about to (?:be|turn))\\s+";
 const RELAY_TURNING_APPROXIMATION = "(?:turning|about to (?:be|turn))\\s+";
 const RELAY_NEAR_BIRTHDAY = `(?:${AGE_BIRTHDAY_AFTER_AGE}|(?:\\s*${BIRTHDAY_AGE_MARKER})?${BIRTHDAY_SEPARATOR}(?:today|this\\s+(?:week|month|year))\\b)`;
+const RELAY_FUTURE_BIRTHDAY = `(?:${RELAY_NEAR_BIRTHDAY}|${AGE_DISTANT_BIRTHDAY_AFTER_AGE})`;
+const RELAY_FUTURE_SELF = String.raw`(?:i(?:(?:'ll| will) (?:be(?: turning)?|turn)| turn)|${AGE_FORM_SELF}(?:going to|gonna) (?:be|turn))\s+`;
 const RELAY_QUOTE_END = String.raw`(?=\s*["'])`;
 const RELAY_BIRTHDAY_END = `(?:${AGE_BIRTHDAY_END}|${RELAY_QUOTE_END})`;
 const RELAY_ESTIMATE_END = `(?:${RELAY_NEAR_BIRTHDAY}${RELAY_BIRTHDAY_END}|(?:\\s*${BIRTHDAY_AGE_MARKER})?(?:${AGE_FORM_END}|${RELAY_QUOTE_END}))`;
 const RELAY_UNDER13_ESTIMATE_END = `(?:${RELAY_NEAR_BIRTHDAY}${RELAY_BIRTHDAY_END}|\\s*${BIRTHDAY_AGE_MARKER}(?:${AGE_FORM_END}|${RELAY_QUOTE_END}))`;
 const RELAY_BIRTHDAY_ESTIMATES = [
-  new RegExp(String.raw`\b(?:${AGE_FORM_SELF}(?:${RELAY_TURNING_APPROXIMATION}|${AGE_FORM_QUALIFIER})|i(?:(?:'ll| will) be| turn)\s+)${RELAY_ANY_NEXT_AGE}${AGE_DISTANT_BIRTHDAY_AFTER_AGE}${RELAY_BIRTHDAY_END}`, "g"),
+  new RegExp(String.raw`\b${AGE_FORM_SELF}(?:${RELAY_TURNING_APPROXIMATION}|${AGE_FORM_QUALIFIER})${RELAY_ANY_NEXT_AGE}${AGE_DISTANT_BIRTHDAY_AFTER_AGE}${RELAY_BIRTHDAY_END}`, "g"),
   new RegExp(`\\b${AGE_FORM_SELF}${RELAY_AGE_APPROXIMATION}${RELAY_TEEN_NEXT_AGE}${RELAY_ESTIMATE_END}`, "g"),
   new RegExp(`\\b${AGE_FORM_SELF}${RELAY_AGE_APPROXIMATION}${RELAY_ANY_NEXT_AGE}${RELAY_UNDER13_ESTIMATE_END}`, "g"),
-  new RegExp(`\\bi(?:(?:'ll| will) be| turn)\\s+${RELAY_ANY_NEXT_AGE}${RELAY_NEAR_BIRTHDAY}${RELAY_BIRTHDAY_END}`, "g"),
+  new RegExp(`\\b${RELAY_FUTURE_SELF}${RELAY_ANY_NEXT_AGE}${RELAY_FUTURE_BIRTHDAY}${RELAY_BIRTHDAY_END}`, "g"),
   new RegExp(`^${RELAY_AGE_APPROXIMATION}${RELAY_TEEN_NEXT_AGE}(?:${RELAY_NEAR_BIRTHDAY})?\\s*[.!]*$`, "g"),
-  new RegExp(`^${RELAY_TURNING_APPROXIMATION}${RELAY_ANY_NEXT_AGE}${RELAY_NEAR_BIRTHDAY}\\s*[.!]*$`, "g"),
+  new RegExp(`^${RELAY_TURNING_APPROXIMATION}${RELAY_ANY_NEXT_AGE}${RELAY_FUTURE_BIRTHDAY}\\s*[.!]*$`, "g"),
   new RegExp(`^${RELAY_TEEN_NEXT_AGE}${RELAY_NEAR_BIRTHDAY}\\s*[.!]*$`, "g"),
 ];
 const RELAY_DIRECT_MINOR_PHRASES = [
