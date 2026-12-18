@@ -13,7 +13,7 @@
 // Nothing here ever describes a non-member: every source has subject "self", and found profiles
 // that turn out to be someone else (namesakes) keep no data at all.
 import { DAY, type ConnectedSourceSummary, type Facet, type FacetKind, type PrivacyScope, type SensitiveCategory, type SourceKind, type SourceLink } from "@thenetwork/core";
-import type { Rng } from "@thenetwork/core";
+import type { Edge, Member, Rng } from "@thenetwork/core";
 import type { AdversarialKind, Archetype, Persona } from "./persona.ts";
 import { INTERESTS, SKILLS, desireById } from "./taxonomy.ts";
 
@@ -72,6 +72,13 @@ export interface Knowledge {
   sources: ConnectedSourceSummary[];
   /** Facets derived from active sources, with their hidden truth label. */
   observations: SourceObservation[];
+  baseline?: { member: Member; facets: Facet[]; edges: Edge[] };
+}
+
+export function recordedFacetAt(f: Facet, now: number): boolean {
+  return (f.observedAt === undefined || f.observedAt <= now)
+    && (f.validFrom === undefined || f.validFrom <= now)
+    && (f.validTo === undefined || now <= f.validTo);
 }
 
 export interface KnowledgeContext {

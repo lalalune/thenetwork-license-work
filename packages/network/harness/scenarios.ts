@@ -40,7 +40,10 @@ const nth = (ps: Persona[], i: number) => ps[i % ps.length]!;
 const at = (start: number, day: number, hourNy: number) => start + day * DAY + (hourNy - 13) * HOUR; // the world starts 13:00 New York time
 const say = (persona: MemberId, text: string): WorldAction => ({ do: "say", persona, text });
 
-function recordScenarioIntent(person: Persona, intent: Persona["public"]["statedIntents"][number]) {
+function recordScenarioOptInAndIntent(person: Persona, intent: Persona["public"]["statedIntents"][number]) {
+  if (intent.category !== "hobby" && intent.category !== "events") throw new Error("Expected a scripted hobby or event opt-in");
+  const prefs = person.knowledge?.baseline?.member.prefs;
+  if (prefs && !prefs.categoriesOptIn.includes(intent.category)) prefs.categoriesOptIn.push(intent.category);
   const existing = person.public.statedIntents.findIndex(item => item.desireId === intent.desireId && item.category === intent.category);
   const index = existing >= 0 ? existing : person.public.statedIntents.push(intent) - 1;
   const known = person.knowledge?.chat.intents;
@@ -321,7 +324,7 @@ export const SCENARIOS: NetScenario[] = [
       const asker = cast[0];
       if (!asker || cast.length < 2) throw new Error("The request scenario needs nearby climbers");
       for (const person of cast) {
-        recordScenarioIntent(person, { desireId: def.id, text: def.text, category: "hobby" });
+        recordScenarioOptInAndIntent(person, { desireId: def.id, text: def.text, category: "hobby" });
         if (!person.public.statedInterests.includes("climbing")) person.public.statedInterests.push("climbing");
         const known = person.knowledge?.chat.interests;
         if (known && !known.includes("climbing")) known.push("climbing");
@@ -353,7 +356,7 @@ export const SCENARIOS: NetScenario[] = [
     setup(ps, s) {
       const a = adults(ps).filter(p => p.routine.homeArea === "Williamsburg" || p.routine.homeArea === "Greenpoint" || p.routine.homeArea === "Bushwick");
       const cast = a.slice(0, 4);
-      for (const person of cast) recordScenarioIntent(person, {
+      for (const person of cast) recordScenarioOptInAndIntent(person, {
         desireId: "local_events", text: "Meet people at local public events", category: "events",
       });
       return { ids: Object.fromEntries(cast.map((p, i) => [`p${i}`, p.id])), actions: cast.map((p, i) => ({ at: at(s, 2, 10 + i), action: say(p.id, i % 2 ? "Anything fun going on this weekend?" : "Anything fun near Williamsburg this weekend?") })) };

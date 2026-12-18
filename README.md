@@ -84,6 +84,7 @@ version is in `.nvmrc`. `pnpm run check` also needs Dafny 4.11 for its proofs.
 npm install --global corepack@0.35.0
 corepack enable pnpm
 pnpm install --frozen-lockfile
+pnpm run data:sync     # install the pinned synthetic dataset for tests and the Observatory
 pnpm run spec:setup    # install the pinned Vibestack toolchain
 pnpm run gen
 cp .env.example .env   # never commit .env
@@ -190,7 +191,7 @@ guaranteed or held in escrow.
 | `deploy/` | The backend image, the Pages router, the backup job and the post-deploy check ([docs/deploy.md](docs/deploy.md)) |
 | `evals/` | Hand-written corpora, scored by `pnpm run sim` |
 | `scripts/` | `sim.ts` (the validation command), `relay-eval.ts`, `clef-fit.ts`, the dev servers and the synthetic-data scripts |
-| `data/synthetic/v1` | 500 synthetic members with hidden truth ([README](data/synthetic/README.md)) |
+| `data/synthetic/revision.json` | Revision and file hashes for 500 fictional members ([README](data/synthetic/README.md)) |
 
 The member conversation runs in Eliza v4, upstream in `elizaOS/eliza`
 (`packages/plugin-network`). `eliza.lock.json` pins the upstream `develop`

@@ -1,0 +1,14 @@
+{
+  "revision": "eb1d6ed1632d77165b980b78ed136f3e8aa83fd1",
+  "version": "v1",
+  "sha256": {
+    "members.jsonl": "f5d6103ff7328142182b3bad82957397f136f151dc9ada1fee959c920a3166c5",
+    "facets.jsonl": "41e9ae1dcb8a18020e9dd796635f3af4a40a1734d2349d4e5aabc444ca3a8670",
+    "intents.jsonl": "5c2d94466d9d2e3dc9c32a50c1ca3ad3b97144144dee7ef03884750b70c9a091",
+    "presence.jsonl": "884ec6d11480d5436f903f2cf965d3465fc6f29d396d35b20c126bb40dd9bad2",
+    "edges.jsonl": "dddc836eae9bb0c42084bbd7e11fd1f27c2896c66ce758bea3d6924fe018ecec",
+    "hidden_truth.jsonl": "aaddf36136a938cb84f4a2cceabdf699dc2e3f4afebb489f308bd6a0d038a146",
+    "dating.jsonl": "70f75feaa371343464f7ab85437a8a3f68360893a1d8a7fc1ba6e4b9487db2f1",
+    "manifest.json": "9a8df66ddbd7c4fedb6da55cf5e658933fd8f1a17c46e9a60a2db8cabe65b3ba"
+  }
+}

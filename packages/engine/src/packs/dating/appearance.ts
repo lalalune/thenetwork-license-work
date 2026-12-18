@@ -2,6 +2,7 @@ import { photoSubjectAllowed } from "../../../../core/src/generated/photoPolicy.
 import type { Facet, MemberId } from "@thenetwork/core";
 import { ADULT_AGE, canBeMatched } from "@thenetwork/core";
 import { aestheticReadAllowed } from "../../humanVector.ts";
+import { oneAdultVisible } from "./clefWeights.ts";
 
 export const BODY_TYPES = ["slim", "athletic", "average", "curvy", "plus_size"] as const;
 export type BodyType = (typeof BODY_TYPES)[number];
@@ -180,10 +181,7 @@ export function photoReadinessDiagnostic(
   if (!featureRows.length) {
     return { ready: false, usablePhotoCount: 0, codes: ["add_more_photos"], scope: "agent_private" };
   }
-  const usable = featureRows.filter(r => {
-    const g = r.x["gate.one_adult"];
-    return typeof g === "number" && Number.isFinite(g) && g >= oneAdultGate;
-  });
+  const usable = featureRows.filter(r => oneAdultVisible(r.x["gate.one_adult"], oneAdultGate));
   if (usable.length < featureRows.length && usable.length === 0) {
     codes.push("ensure_single_adult_visible");
   }

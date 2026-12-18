@@ -350,17 +350,31 @@ function vouchQualityOf(cache: WorldVectorCache, id: MemberId): number {
   return val;
 }
 
-function getOrCompileMember(cache: WorldVectorCache, id: MemberId): HumanVector | null {
-  if (cache.byMember.has(id)) return cache.byMember.get(id) ?? null;
+type VectorMember = Pick<MemberIndex, "m" | "degree" | "newcomer" | "acceptance" | "isHost" | "recentContribution"
+  | "presence" | "caps" | "tags" | "match" | "intents">;
+
+interface VectorEvidence {
+  readonly facets: readonly Facet[];
+  readonly intents: Intent[];
+}
+
+function getOrCompileMember(cache: WorldVectorCache, id: MemberId, evidence?: VectorEvidence): HumanVector | null {
+  if (!evidence && cache.byMember.has(id)) return cache.byMember.get(id) ?? null;
   const mi = cache.w.get(id);
   if (!mi || cache.w.minors.has(id) || !vectorEligible(mi.m.age, cache.adultMin)) {
     cache.byMember.set(id, null);
     return null;
   }
+  const member: VectorMember = evidence ? {
+    m: mi.m, degree: mi.degree, newcomer: mi.newcomer, acceptance: mi.acceptance, recentContribution: mi.recentContribution,
+    presence: mi.presence, isHost: cache.w.pack.ontology.isHost(evidence.facets), match: [...evidence.facets],
+    caps: mi.caps.filter(f => evidence.facets.includes(f)), intents: evidence.intents,
+    tags: new Set(evidence.facets.flatMap(f => f.tags.map(t => t.toLowerCase()))),
+  } : mi;
   const vec = compileAdultVector(
     cache.w,
-    mi,
-    cache.allFacetsBy.get(id) ?? [],
+    member,
+    evidence?.facets ?? cache.allFacetsBy.get(id) ?? [],
     cache.fbStats.get(id),
     cache.attStats.get(id),
     vouchQualityOf(cache, id),
@@ -368,12 +382,12 @@ function getOrCompileMember(cache: WorldVectorCache, id: MemberId): HumanVector 
     cache.isDating,
     cache.isBusiness,
   );
-  cache.byMember.set(id, vec);
+  if (!evidence) cache.byMember.set(id, vec);
   return vec;
 }
 
-export function humanVectorOf(w: World, id: MemberId): HumanVector | null {
-  return getOrCompileMember(ensureWorldVectors(w), id);
+export function humanVectorOf(w: World, id: MemberId, evidence?: VectorEvidence): HumanVector | null {
+  return getOrCompileMember(ensureWorldVectors(w), id, evidence);
 }
 
 function ensureWorldVectors(w: World): WorldVectorCache {
@@ -509,7 +523,7 @@ function inferLanguagesFromText(text: string): { native: string[]; learning: str
 
 function compileAdultVector(
   w: World,
-  mi: MemberIndex,
+  mi: VectorMember,
   allFacets: readonly Facet[],
   fb: { pos: number; neg: number; explicitNeg: number; total: number } | undefined,
   att: { completed: number; noShow: number; resolved: number } | undefined,

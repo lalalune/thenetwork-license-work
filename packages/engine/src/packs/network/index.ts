@@ -1,4 +1,6 @@
 import { canBeMatched } from "@thenetwork/core";
+import { networkClarification } from "../../../../core/src/generated/engineAsks.ts";
+import { memberReason } from "../../filters.ts";
 import { DEFAULT_ATTENTION } from "../../config.ts";
 import { cityBucketGeo } from "../../geo.ts";
 import type { PackVectors } from "../../match/profile.ts";
@@ -12,7 +14,7 @@ import {
   DEEP_PROMPT_VERSION, DEEP_SYSTEM, JUDGE_PROMPT_VERSION, JUDGE_PROMPT_VERSION_V3, JUDGE_SYSTEM, JUDGE_SYSTEM_V3, SCREEN_PROMPT_VERSION, SCREEN_SYSTEM,
 } from "./prompts.ts";
 import { NETWORK_CANDIDATE_POST_RULES, NETWORK_CANDIDATE_PRE_RULES, NETWORK_MEMBER_RULES, NETWORK_PAIR_RULES, networkHardGate } from "./rules.ts";
-import { networkVectors } from "./vectors.ts";
+import { intentWant, networkVectors, wantHas } from "./vectors.ts";
 
 let elig: EligibilityPolicy | undefined;
 const eligibility = (): EligibilityPolicy => (elig ??= {
@@ -40,6 +42,28 @@ export const networkPack: AppPack = {
   },
   selection: {
     askQuestions: ASK_QUESTIONS,
+    extraAsksEnabled: () => true,
+    extraAsks: (w, id, mi, lastAsk, add) => {
+      if (!w.input.singleQuestionRecipients || w.input.standingIntentSearch || mi.m.ageConflict || mi.m.teenHeld || mi.m.teenBarred) return;
+      const alreadyAsked = Number.isFinite(lastAsk(["few_facets", "no_structured_want"]));
+      const open = mi.inOpenOpportunity || (!w.cfg.dispatch.skipOpenOpportunities && !!w.input.openOpportunities?.some(o =>
+        (o.until === undefined || o.until > w.now) && o.participants.some(member => w.canonical(member) === id)));
+      for (const request of mi.intents) {
+        const want = intentWant(w, request);
+        const profile = w.match.profilesOf(id).find(p => p.lane !== "Cofounder" && wantHas(want, p));
+        if (!profile) continue;
+        const eligible = memberReason(w, id, { category: request.category, lane: profile.lane,
+          role: profile.side === "Offering" ? "provider" : profile.side === "Seeking" ? "seeker" : "peer",
+          format: "one_to_one", timeSensitive: false }) === null;
+        const tags = networkVectors.tags(w, profile);
+        const hasEvidence = tags.interests.length > 0 || tags.seeks.some(t => !t.startsWith("want_"))
+          || tags.offers.some(t => !t.startsWith("want_")) || w.match.candidates(profile).kept.length > 0;
+        const question = networkClarification(eligible, hasEvidence, open, alreadyAsked, want.pools.length > 0);
+        if (question === "NoClarification") continue;
+        add(question === "ClarifyAim" ? "no_structured_want" : "few_facets", request.id);
+        return;
+      }
+    },
   },
   consent: {
     default: { kind: "probe_first", order: "wanter_first", reveal: "opt_out", anonymousProbe: true },

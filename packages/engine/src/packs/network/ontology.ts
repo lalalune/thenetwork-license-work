@@ -1,4 +1,5 @@
 import { extractMemberRedLines, type Category, type EdgeType, type Facet, type Intent } from "@thenetwork/core";
+import { observedTimeAllowed } from "../../../../core/src/generated/profileSuggestionReview.ts";
 import type { EngineConfig } from "../../config.ts";
 import type { MemberConstraints, Ontology } from "../../pack.ts";
 import { CONTRIBUTOR_ROLES } from "../../types.ts";
@@ -284,7 +285,34 @@ export function parseOntologyTags(facets: readonly Facet[]): ParsedOntologyTags 
   return out;
 }
 
+const NON_NETWORK_TAG = /^(?:want_|(?:romance|dating|dating_preference|slop)(?:$|:)|hv:conn:dating$)/i;
+
+const projectEvidence: NonNullable<Ontology["projectEvidence"]> = (snapshot, canonical) => {
+  const members = new Map(snapshot.members.map(m => [m.id, m]));
+  const facets: Facet[] = [];
+  for (const f of snapshot.facets) {
+    if ((f.app ?? "ntwrk") !== "ntwrk") continue;
+    if (f.kind === "boundary" || f.kind === "preference" || f.scope === "agent_private" || f.scope === "opportunity_specific") {
+      facets.push(f);
+      continue;
+    }
+    if (f.sensitive !== undefined || f.tags.some(t => /^lane:date$/i.test(t.trim()))) continue;
+    if (f.observedAt !== undefined && !observedTimeAllowed(f.source === "google_calendar", f.observedAt, snapshot.now)) continue;
+    if (f.provenance === "connected_source" || (f.source && f.source !== "chat" && f.source !== "vouch")) {
+      if (!f.confirmedByMember) continue;
+      const sources = members.get(canonical(f.memberId))?.connectedSources;
+      if (sources && !sources.some(s => s.source === f.source && (s.status === "connected" || s.status === "confirmed"))) continue;
+    }
+    const tags = f.tags.filter(t => !NON_NETWORK_TAG.test(t.trim()));
+    if (f.tags.length === tags.length) facets.push(f);
+    else if (tags.length) facets.push({ ...f, tags, embedding: undefined });
+  }
+  const intents = snapshot.intents.filter(it => (it.app ?? "ntwrk") === "ntwrk" && it.createdAt <= snapshot.now);
+  return { ...snapshot, facets, intents };
+};
+
 export const networkOntology: Ontology = {
+  projectEvidence,
   lanes: [
     { id: "social", minors: "teenFriendship" },
     { id: "professional", minors: "never" },

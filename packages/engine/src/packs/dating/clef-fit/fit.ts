@@ -20,7 +20,7 @@
 // bake a body-size preference of the raters into every score (iteration 4, I4.5). Gate features are
 // never used (they decide whether a photo is rated at all).
 import { CLEF_FEATURES } from "../clef.ts";
-import { DEFAULT_CLEF_WEIGHTS, validateClefWeights, type ClefHead, type ClefProvenance, type ClefWeights } from "../clefWeights.ts";
+import { DEFAULT_CLEF_WEIGHTS, oneAdultVisible, validateClefWeights, type ClefHead, type ClefProvenance, type ClefWeights } from "../clefWeights.ts";
 import { hash32 } from "@thenetwork/core";
 
 export type Dim = "face" | "body" | "overall";
@@ -208,7 +208,7 @@ export const rawHead = (h: ClefHead, x: Record<string, number>) => Object.entrie
 
 /** Recalibrate weights on a population of feature rows: mean and SD of each head's raw output. */
 export function calibrateClefWeights(w: ClefWeights, population: Iterable<Record<string, number>>): ClefWeights {
-  const xs = [...population];
+  const xs = [...population].filter(x => oneAdultVisible(x["gate.one_adult"], w.gate.oneAdult));
   if (xs.length < 2) throw new Error("calibrate: need at least 2 rows");
   const cal = (d: Dim) => {
     const v = xs.map(x => rawHead(w.heads[d], x));
@@ -372,7 +372,7 @@ export function fitClefWeights(rows: FeatureRows, labels: readonly (LabelledPair
   let gated = 0;
   for (const [id, x] of rows) {
     if (flagged.has(id)) continue;
-    if ((x["gate.one_adult"] ?? 1) < base.gate.oneAdult) { gated++; continue; }
+    if (!oneAdultVisible(x["gate.one_adult"], base.gate.oneAdult)) { gated++; continue; }
     usable.set(id, x);
   }
   const pairs = labels.filter((l): l is LabelledPair => !("flag" in l));

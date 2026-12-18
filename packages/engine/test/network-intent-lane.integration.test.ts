@@ -1,8 +1,11 @@
-import { DAY, EngineRng, type Intent } from "@thenetwork/core";
+import { DAY, EngineRng, type Facet, type Intent } from "@thenetwork/core";
 import { expect, test } from "vitest";
 import { cofounderIntentDetails, cofounderIntentObjective } from "../../core/src/generated/cofounderIntent.ts";
 import { resolveConfig } from "../src/config.ts";
 import { localEmbed } from "../src/embed.ts";
+import { runEngine } from "../src/engine.ts";
+import { explain } from "../src/explain.ts";
+import { buildPassContext } from "../src/packs/network/judgeContext.ts";
 import { intentToCapability, warmPath } from "../src/packs/network/generators.ts";
 import { baseMember, emptyInput, facet } from "../src/testkit.ts";
 import type { EngineInput } from "../src/types.ts";
@@ -98,4 +101,161 @@ test("a lane candidate cites the facets that ground its pair value", () => {
   const { proposals } = match(workPair("Meet people in my field while my cofounder travels", "Meet people doing similar work"));
   expect(proposals).toEqual([expect.objectContaining({ lane: "Intro" })]);
   expect(proposals[0]?.evidence).toEqual({ asker: ["asker-f0", "asker-f2"], partner: ["partner-f0", "partner-f2"] });
+});
+
+test.each([
+  ["Meet others in my field", "Meet others in my field", "Intro"],
+  ["Find a mentor", "Mentor someone earlier in their career", "Mentor"],
+  ["Find investors", "Meet founders to invest in", "Invest"],
+] as const)("unrelated requests cannot supply or dilute the %s exchange with %s", (ask, other, lane) => {
+  const input = workPair(ask, other);
+  const value = (snapshot: EngineInput) => {
+    const { w } = match(snapshot);
+    return w.match.value(w.match.profileIn("asker", lane)!, w.match.profileIn("partner", lane)!);
+  };
+  const baseline = value(input);
+  const sparse = value({ ...input, facets: [] });
+  expect(baseline).toBeGreaterThan(0);
+  for (const member of input.members) {
+    const common = { memberId: member.id, status: "active", createdAt: input.now, horizonDays: 14 } as const;
+    input.intents.push(
+      { ...common, id: "date-" + member.id, objective: "Meet someone to date", category: "romance" },
+      { ...common, id: "run-" + member.id, objective: "Find a running buddy", category: "hobby" },
+    );
+  }
+  expect(value(input)).toBe(baseline);
+  expect(value({ ...input, facets: [] })).toBe(sparse);
+});
+
+test("a professional introduction ignores dating-only records and unrelated tags in either order", () => {
+  const input = workPair("Meet others in my field", "Meet others in my field");
+  const reference = match(input).proposals;
+  expect(reference).toHaveLength(1);
+  for (const reverse of [false, true]) {
+    const facets = input.facets.map(f => ({ ...f, tags: reverse
+      ? ["want_romance", "romance:seeks:man", ...f.tags] : [...f.tags, "romance:seeks:man", "want_romance"] }));
+    for (const member of input.members) {
+      facets.push(
+        facet(member.id, -1, "interest", "Dating only", ["lane:Date", "software"]),
+        facet(member.id, -2, "interest", "Only in the dating app", ["dating_preference:monogamous"]),
+        facet(member.id, -3, "offer", "Volunteer for a running group", ["lane:Friend", "running"]),
+      );
+    }
+    expect(match({ ...input, facets }).proposals).toEqual(reference);
+  }
+});
+
+test("imported evidence changes a work match only after confirmation and while current in this app", () => {
+  const input = workPair("Meet others in my field", "Meet others in my field");
+  const imported = input.facets.map(f => ({ ...f, source: "linkedin", provenance: "connected_source",
+    inferred: true, observedAt: input.now - DAY, confirmedByMember: true } as const));
+  expect(match({ ...input, facets: imported }).proposals).toHaveLength(1);
+  for (const changes of [
+    { confirmedByMember: false }, { validTo: input.now - 1 }, { observedAt: input.now + DAY },
+    { app: "peon" }, { sensitive: "health" }, { scope: "agent_private" },
+  ] satisfies Partial<Facet>[]) {
+    const result = match({ ...input, facets: imported.map(f => ({ ...f, ...changes })) });
+    expect(result.proposals, JSON.stringify(changes)).toEqual([]);
+    expect(result.w.tagPostings.get("software")).toBeUndefined();
+  }
+  input.members[0]!.connectedSources = [{ source: "linkedin", link: "paste", status: "revoked", subject: "self",
+    connectedAt: input.now - 2 * DAY, observations: 0 }];
+  expect(match({ ...input, facets: imported }).proposals).toEqual([]);
+});
+
+test("future and cross-app requests cannot create an introduction", () => {
+  for (const changes of [{ app: "peon" }, { createdAt: emptyInput().now + 1 }] satisfies Partial<Intent>[]) {
+    const input = workPair("Meet others in my field", "Meet others in my field", changes);
+    expect(match(input).proposals).toEqual([]);
+  }
+});
+
+test("one explicit shared interest in an otherwise sparse request can ground a friendship", () => {
+  const input = workPair("I'd like to get out this week", "Find something to do", { category: "hobby" });
+  input.facets = [];
+  expect(match(input).proposals).toEqual([]);
+  for (const request of input.intents) request.details = "format: one_to_one; tags: jazz";
+  expect(match(input).proposals).toEqual([expect.objectContaining({ lane: "Friend", category: "hobby" })]);
+  input.intents[1]!.details = "format: one_to_one; tags: hiking";
+  expect(match(input).proposals).toEqual([]);
+});
+
+test("engineAsks offers one private clarification only for a current, eligible, unsupported request", async () => {
+  const input = emptyInput();
+  const ids = ["open", "general", "unknown", "not-in-list", "teen", "paused", "only-on-request", "held",
+    "asked", "known", "expired", "declined", "romance", "foreign", "busy"];
+  for (const id of ids) {
+    input.members.push(baseMember(id, {
+      age: id === "teen" ? 16 : 30,
+      state: id === "paused" ? "paused" : "normal",
+      prefs: { onlyWhenAsked: id === "only-on-request", categoriesOptIn: id === "declined" ? ["professional"] : ["social", "hobby"] },
+    }));
+    if (id === "unknown") continue;
+    input.intents.push({
+      id: "request-" + id, memberId: id, objective: id === "general" ? "Make new friends" : "Try something specific on private avenue",
+      category: id === "romance" ? "romance" : "social", status: "active", horizonDays: 14,
+      createdAt: input.now - (id === "expired" ? 14 : 1) * DAY, app: id === "foreign" ? "peon" : "ntwrk",
+    });
+  }
+  input.facets.push(facet("known", 0, "interest", "Hiking", ["hiking"]));
+  input.openOpportunities = [{ id: "opp", participants: ["busy"], stage: "inviting" }];
+  input.safetyHolds = [{ memberId: "held", from: input.now - DAY, reason: "hold" }];
+  input.recentAsks = [{ memberId: "asked", reason: "few_facets", at: input.now - 8 * DAY }];
+  const questions = async (changes: Partial<EngineInput>) => (await runEngine({ ...input, ...changes }, { seed: 1 })).asks;
+  expect(await questions({})).toEqual([]);
+  const singleQuestionRecipients = ids.filter(id => id !== "not-in-list");
+  const asks = await questions({ singleQuestionRecipients });
+  expect(asks).toEqual([
+    expect.objectContaining({ memberId: "general", reason: "few_facets", intentId: "request-general" }),
+    expect.objectContaining({ memberId: "open", reason: "no_structured_want", intentId: "request-open" }),
+  ]);
+  expect(asks.every(a => !a.question.includes("private avenue"))).toBe(true);
+  expect(await questions({ singleQuestionRecipients, standingIntentSearch: ["request-open"] })).toEqual([]);
+});
+
+test("an Intro explanation and its review packets do not borrow a Friend request or a duplicate hobby label", () => {
+  const input = workPair("Meet others in my field", "Meet others in my field");
+  input.members[0]!.prefs.categoriesOptIn = ["professional"];
+  input.intents.push({ memberId: "partner", id: "hobby", objective: "Meet friends for hiking", category: "hobby",
+    status: "active", createdAt: input.now, horizonDays: 7 });
+  input.facets = input.facets.map(f => ({ ...f, scope: "matchable" }));
+  input.facets.push(facet("partner", -1, "interest", "Weekend hiking retreats", ["lane:Friend", "software"]));
+  input.facets.push({ ...facet("partner", 13, "skill", "Oboeforgery", ["oboeforgery"], "matchable"),
+    source: "linkedin", provenance: "connected_source", confirmedByMember: false });
+  const { w, proposals } = match(input);
+  const proposal = proposals.find(p => p.lane === "Intro")!;
+  expect(proposal.evidence.partner).not.toContain("partner-f-1");
+  expect(explain(w, proposal).explanations.asker).not.toContain("hiking");
+  const why = { asker: "There is an opportunity for Oboeforgery." };
+  expect(explain(w, proposal, undefined, why).explanations.asker).not.toContain("Oboeforgery");
+  for (const mode of ["public", "compact", "matchable", "private"] as const) {
+    const packet = JSON.stringify(buildPassContext(w, proposal, mode).context);
+    expect(packet).toContain("Work experience");
+    expect(packet).not.toContain("hiking");
+  }
+});
+
+test("only in-lane facts and requests can boost a professional introduction via the human vector", () => {
+  const input = workPair("Meet others in my field", "Meet others in my field");
+  input.facets = input.members.flatMap(({ id }) => [
+    facet(id, 1, "offer", "Skills I offer", ["software"]),
+    facet(id, 2, "desire", "Skills I want", ["software", "fundraising"]),
+    facet(id, 3, "interest", "Travel", ["travel", id]),
+  ]);
+  const score = (data: EngineInput) => {
+    const { w } = match(data);
+    return w.match.value(w.match.profileIn("asker", "Intro")!, w.match.profileIn("partner", "Intro")!);
+  };
+  const sharedHumor = (lane: string, scope: Facet["scope"]) => score({ ...input, facets: [
+    ...input.facets, ...input.members.map(m => facet(m.id, 4, "trait", "Funny", [lane, "humor:dry_ironic"], scope)),
+  ] });
+  const baseline = score(input);
+  expect(sharedHumor("lane:Intro", "shareable")).toBeGreaterThan(baseline);
+  expect(sharedHumor("lane:Friend", "shareable")).toBe(baseline);
+  expect(sharedHumor("lane:Intro", "agent_private")).toBe(baseline);
+  const dates = input.intents.map((it, index) => ({
+    ...it, id: "date-" + it.id, category: "romance" as const,
+    objective: index ? "Date, native English learning French" : "Date, native French learning English",
+  }));
+  expect(score({ ...input, intents: [...input.intents, ...dates] })).toBe(baseline);
 });

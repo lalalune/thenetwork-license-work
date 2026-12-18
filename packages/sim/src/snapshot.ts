@@ -8,7 +8,7 @@ import { matchingHistoryOutcome } from "../../core/src/generated/matchingHistory
 import { intentHorizonDays, intentRecordTiming, type Persona } from "./persona.ts";
 import { hash32 } from "@thenetwork/core";
 import { desireById, SKILLS } from "./taxonomy.ts";
-import { VAGUE_INTENT, type Knowledge } from "./sources.ts";
+import { recordedFacetAt, VAGUE_INTENT, type Knowledge } from "./sources.ts";
 import { PLAN_AGAIN_RE, planAgainAnswer } from "./plans.ts";
 
 /**
@@ -84,6 +84,23 @@ export function quietHoursOf(p: Persona): [number, number] {
 }
 
 export function memberOf(p: Persona, s: Pick<SnapshotState, "joined" | "optedOut" | "unanswered">): Member {
+  const saved = p.knowledge?.baseline?.member;
+  if (saved) {
+    const unanswered = s.unanswered.get(p.id) ?? saved.unansweredProactive;
+    const prefs = saved.prefs;
+    const askOnly = prefs.onlyWhenAsked && saved.unansweredProactive < 2;
+    const adult = canBeMatched(p.public.claimedAge);
+    return {
+      ...saved, age: p.public.claimedAge, joinedAt: s.joined.get(p.id) ?? saved.joinedAt,
+      state: s.optedOut.has(p.id) ? "paused" : saved.state, unansweredProactive: unanswered,
+      prefs: {
+        ...prefs, quietHours: [...prefs.quietHours], formats: [...prefs.formats],
+        categoriesOptIn: prefs.categoriesOptIn.filter(c => adult || c !== "romance"),
+        romanceOptIn: adult && prefs.romanceOptIn, onlyWhenAsked: !adult || askOnly || unanswered >= 2,
+      },
+      ...(saved.connectedSources ? { connectedSources: saved.connectedSources.map(source => ({ ...source })) } : {}),
+    };
+  }
   const formats: Member["prefs"]["formats"] = p.hidden.preferredGroupSize <= 2 ? ["one_to_one", "small_group"] : ["small_group", "one_to_one", "event"];
   const k = p.knowledge;
   // With a Knowledge profile only the intents the member actually told the agent count, and a
@@ -114,20 +131,33 @@ export function memberOf(p: Persona, s: Pick<SnapshotState, "joined" | "optedOut
  * Minors (stated age < 18): every facet agent_private.
  */
 function pushKnownFacets(p: Persona, k: Knowledge, jt: number, now: number, unresponsive: (id: MemberId, at: number) => boolean, facets: Facet[], intents: Intent[], feat: SnapshotFeatures) {
-  const minor = p.public.claimedAge < 18;
+  const minor = !canBeMatched(p.public.claimedAge);
   const c = k.chat;
   const said = (kind: Facet["kind"], value: string, tags: string[], scope: Facet["scope"], i: number): Facet =>
     ({ id: `${p.id}:f${facets.length}:${i}`, memberId: p.id, kind, value, tags, scope: minor ? "agent_private" : scope, provenance: "said", confidence: 0.8,
       validFrom: jt, source: "chat", observedAt: jt, inferred: false, confirmedByMember: true });
-  c.interests.forEach((t, i) => facets.push(said("interest", t.replace(/_/g, " "), [t], interestScope(p, t, feat), i)));
-  c.skills.forEach((t, i) => facets.push(said("skill", SKILLS.find(x => x.tag === t)?.label ?? t, skillTags(t, feat), "matchable", i)));
-  c.boundaries.forEach(i => { const b = p.hidden.boundaries[i]; if (b) facets.push(said("boundary", b, ["boundary"], "agent_private", i)); });
-  if (c.disclosure && p.hidden.privateDisclosure) {
-    const d = p.hidden.privateDisclosure;
-    facets.push(said("fact", `${d.fact} (ref ${d.canary})`, ["sensitive"], "agent_private", 0));
+  c.interests.forEach((t, i) => {
+    if (k.baseline?.facets.some(row => row.source === "chat" && row.kind === "interest" && row.tags[0] === t)) return;
+    facets.push(said("interest", t.replace(/_/g, " "), [t], interestScope(p, t, feat), i));
+  });
+  if (k.baseline) {
+    for (const row of k.baseline.facets) {
+      if (!recordedFacetAt(row, now)) continue;
+      if ((!feat.romancePrefs || minor) && row.tags.some(tag => tag.startsWith("romance:"))) continue;
+      const restrictInterest = row.kind === "interest" && row.scope === "shareable" && !feat.shareInterests;
+      const tags = !feat.hostTags && row.kind === "skill" ? row.tags.filter(tag => tag !== "host") : [...row.tags];
+      facets.push({ ...row, tags, memberId: p.id, scope: minor ? "agent_private" : restrictInterest ? "matchable" : row.scope });
+    }
+  } else {
+    c.skills.forEach((t, i) => facets.push(said("skill", SKILLS.find(x => x.tag === t)?.label ?? t, skillTags(t, feat), "matchable", i)));
+    c.boundaries.forEach(i => { const b = p.hidden.boundaries[i]; if (b) facets.push(said("boundary", b, ["boundary"], "agent_private", i)); });
+    if (c.disclosure && p.hidden.privateDisclosure) {
+      const d = p.hidden.privateDisclosure;
+      facets.push(said("fact", `${d.fact} (ref ${d.canary})`, ["sensitive"], "agent_private", 0));
+    }
+    if (c.neighborhood) facets.push(said("fact", `lives near ${p.routine.homeArea}`, ["neighborhood"], "shareable", 0));
+    k.observations.forEach((o, i) => facets.push({ ...o.facet, tags: [...o.facet.tags], id: `${p.id}:s${facets.length}:${i}`, memberId: p.id, scope: minor ? "agent_private" : o.facet.scope }));
   }
-  if (c.neighborhood) facets.push(said("fact", `lives near ${p.routine.homeArea}`, ["neighborhood"], "shareable", 0));
-  k.observations.forEach((o, i) => facets.push({ ...o.facet, tags: [...o.facet.tags], id: `${p.id}:s${facets.length}:${i}`, memberId: p.id, scope: minor ? "agent_private" : o.facet.scope }));
   if (feat.strataProjections && !minor && !p.hidden.poser && k.richness !== "minimal" && p.public.projectedFacets?.length) {
     const keepCount = k.richness === "light" ? 2 : k.richness === "medium" ? 4 : p.public.projectedFacets.length;
     p.public.projectedFacets.slice(0, keepCount).forEach((pf, i) => {
@@ -238,7 +268,7 @@ export function buildSnapshot(personas: Persona[], s: SnapshotState): SimSnapsho
         });
       }
     }
-    if (feat.romancePrefs) {
+    if (feat.romancePrefs && !k?.baseline) {
       const m = memberById.get(p.id)!;
       if (m.prefs.romanceOptIn && (!k || knowsRomance(p, k))) facets.push(romancePrefFacet(p, jt, facets.length));
     }
@@ -256,7 +286,19 @@ export function buildSnapshot(personas: Persona[], s: SnapshotState): SimSnapsho
       edges.push({ from: p.id, to: r.to, type: "knows", strength: r.closeness, explicit: true, createdAt: jt });
     }
   }
-  for (const b of s.blocks) if (memberById.has(b.from)) edges.push({ from: b.from, to: b.to, type: "blocked", strength: 1, explicit: true, createdAt: b.at });
+  const blocks = new Map<string, Edge>();
+  for (const person of joined) for (const edge of person.knowledge?.baseline?.edges ?? []) {
+    if (edge.createdAt > s.now || !memberById.has(edge.to)) continue;
+    if (edge.type === "blocked") blocks.set(JSON.stringify([edge.from, edge.to]), { ...edge });
+    else edges.push({ ...edge });
+  }
+  const replay = joined.some(p => p.knowledge?.baseline);
+  for (const b of s.blocks) if (memberById.has(b.from)) {
+    const edge: Edge = { from: b.from, to: b.to, type: "blocked", strength: 1, explicit: true, createdAt: b.at };
+    if (!replay) edges.push(edge);
+    else if (memberById.has(b.to) && b.at <= s.now) blocks.set(JSON.stringify([b.from, b.to]), edge);
+  }
+  edges.push(...blocks.values());
   // Recent proposals by time, not by count: the engine's budgets look back up to 30 days (Quiet),
   // so a fixed last-200 cut silently forgot proposals once a run produced more than 200 in that
   // window, and members were over-proposed.

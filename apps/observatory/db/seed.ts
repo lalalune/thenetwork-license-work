@@ -800,7 +800,7 @@ if (import.meta.main) {
     const venues = await upsertSeedVenues(sql);
     const counts = await writeRows(sql, await rowsFromDataset(), { truncate: true });
     await sql.close();
-    console.log(JSON.stringify({ url: url.replace(/\/\/[^@]*@/, "//"), source: "synthetic dataset v1", counts: { ...counts, venues }, ms: Math.round(performance.now() - t0) }, null, 2));
+    console.log(JSON.stringify({ url: url.replace(/\/\/[^@]*@/, "//"), source: "synthetic dataset", counts: { ...counts, venues }, ms: Math.round(performance.now() - t0) }, null, 2));
   }
   process.exit(0);
 }

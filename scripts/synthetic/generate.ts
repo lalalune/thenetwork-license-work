@@ -1,4 +1,4 @@
-// Generate the SYNTHETIC SF + NYC member dataset (data/synthetic/v1/).
+// Generate the SYNTHETIC SF + NYC member dataset (runs/synthetic-generated/v1/).
 //
 //   node --import tsx scripts/synthetic/generate.ts                 # 250 SF + 250 NYC, LLM-enriched (cached), defaultLLM()
 //   node --import tsx scripts/synthetic/generate.ts --no-llm        # template text only (no API calls)
@@ -28,11 +28,12 @@ import { chatJson, Rng, clamp01 } from "../../packages/core/src/index.ts";
 import { DESIRES, INTERESTS, SKILLS, desireById } from "../../packages/sim/src/taxonomy.ts";
 import { DEFAULT_RICHNESS_MIX, VAGUE_INTENT, assignRichness, inferredRole, simulateKnowledge, type Knowledge } from "../../packages/sim/src/sources.ts";
 import {
-  AREA_CODES, BUSINESS_AREAS, CACHE_DIR, CITIES, DATA_DIR, DATASET_VERSION, FILES, GENERATOR_VERSION, NEIGHBORHOODS,
+  AREA_CODES, BUSINESS_AREAS, CACHE_DIR, CITIES, DATASET_VERSION, FILES, GENERATOR_VERSION, NEIGHBORHOODS,
   PER_CITY, REPO, SEED, SNAPSHOT_NOW, sha256,
   type EdgeRecord, type EdgeRelation, type FacetRecord, type HiddenTruthRecord, type IntentRecord, type Manifest,
   type HiddenKnowledge, type MemberRecord, type PresenceRecord, type Segment,
 } from "./common.ts";
+import { offerTags } from "./offer.ts";
 import { inventName } from "./names.ts";
 
 const args = parseArgs({
@@ -43,7 +44,7 @@ const args = parseArgs({
     "llm-limit": { type: "string" },
     "max-fresh": { type: "string" },
     "dry-run": { type: "boolean", default: false },
-    out: { type: "string", default: DATA_DIR },
+    out: { type: "string", default: REPO + "/runs/synthetic-generated/" + DATASET_VERSION },
   },
 }).values;
 
@@ -748,9 +749,7 @@ for (const p of [...personas].sort((a, b) => (a.id < b.id ? -1 : 1))) {
     F(chat.skills.includes(t), "skill", skillLabel(t), [t, ...(sk?.teaches ? [sk.teaches] : []), ...(t === "hosting" || t === "chef" ? ["host"] : [])], "matchable");
   }
   e.offers.forEach((o, k) => {
-    const tag = p.public.statedSkills[k] ?? p.public.statedSkills[0] ?? p.public.statedInterests[k] ?? p.public.statedInterests[0];
-    const sk = SKILLS.find(s => s.tag === tag);
-    F(k < chat.offers, "offer", o, [...(tag ? [tag] : []), ...(sk?.teaches ? [sk.teaches] : []), ...(tag === "hosting" || tag === "chef" ? ["host"] : [])], "shareable");
+    F(k < chat.offers, "offer", o, offerTags(o), "shareable");
   });
   e.boundaries.forEach((b, k) => F(chat.boundaries.includes(k), "boundary", b, ["boundary"], "agent_private"));
   const crypto = !minor && !h.adversarial && r.bool(0.04);

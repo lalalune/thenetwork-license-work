@@ -12,6 +12,48 @@ import { appWiring } from "../service/packs.ts";
 import { NetworkService } from "../service/service.ts";
 import { Mini, type Spec } from "./mini.ts";
 
+test("Network asks once about a live request with no matching detail and keeps that decision after restart", async () => {
+  const planned: (number | undefined)[] = [];
+  const fixture = new Mini([{ id: "m", name: "Ari", age: 32 }], {
+    plans: false, growth: false, matchingEnabled: true, maxNewPerDay: 2,
+    onEngineRun: log => planned.push(log.funnel.asks),
+  });
+  await fixture.onboard("m");
+  fixture.intents.push({ id: "request-m", memberId: "m", category: "social", objective: "Meet new friends",
+    createdAt: fixture.clock.now(), horizonDays: 60, status: "active" });
+  fixture.clock.advance(7 * DAY);
+  await fixture.net.tick(fixture.clock.now(), undefined, { matching: true });
+  await fixture.run(HOUR);
+  fixture.restart();
+  fixture.clock.advance(8 * DAY);
+  await fixture.net.tick(fixture.clock.now(), undefined, { matching: true });
+  await fixture.run(HOUR);
+  expect(planned).toEqual([1, 0]);
+  expect(fixture.log("ask_sent").map(row => row.detail.reason)).toEqual(["few_facets"]);
+});
+
+test("a queued Network clarification rechecks the request and category after restart", async () => {
+  const ids = ["active", "withdrawn", "replaced", "declined"];
+  const planned: (number | undefined)[] = [];
+  const fixture = new Mini(ids.map(id => ({ id, name: id, age: 32 })), {
+    plans: false, growth: false, matchingEnabled: true, maxNewPerDay: 2,
+    onEngineRun: log => planned.push(log.funnel.asks),
+  });
+  await fixture.onboard(...ids);
+  for (const id of ids) fixture.intents.push({ id: "request-" + id, memberId: id, category: "social",
+    objective: "Try something specific", createdAt: fixture.clock.now(), horizonDays: 60, status: "active" });
+  fixture.clock.set(Date.UTC(2026, 9, 12, 13, 30));
+  await fixture.net.tick(fixture.clock.now(), undefined, { matching: true });
+  expect(planned).toEqual([4]);
+  expect(fixture.log("ask_sent")).toEqual([]);
+  fixture.intents[1]!.status = "closed";
+  fixture.intents[2]!.createdAt = fixture.clock.now();
+  fixture.members[3]!.prefs.categoriesOptIn = ["professional"];
+  fixture.restart();
+  await fixture.run(12 * HOUR);
+  expect(fixture.log("ask_sent").map(row => row.detail.memberId)).toEqual(["active"]);
+});
+
 test("Slop reserves a question only on a daily run with an open question slot", async () => {
   const wiring = appWiring("slop");
   const planned: (number | undefined)[] = [];

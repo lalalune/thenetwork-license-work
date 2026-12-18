@@ -2,10 +2,10 @@
 // use (or copy). It reads ONLY the snapshot, so anything it returns is agent-visible.
 import { canBeMatched, type Facet, type MemberId } from "@thenetwork/core";
 import { distanceBucket, zipInfo, zipMiles, CITY_ANCHOR_ZIP, type DistanceBucket, type SlopCity } from "./geo.ts";
-import { SLOTS, TASTE_DIMS, type DateActivity, type Dealbreaker, type Goal, type LocationScope, type MatchGender, type Slot } from "./persona.ts";
+import { SLOTS, type DateActivity, type Dealbreaker, type Goal, type LocationScope, type MatchGender, type Slot } from "./persona.ts";
 import type { SlopSnapshot } from "./snapshot.ts";
 import { mutuallyOpen, type DatingStatement } from "../../../../core/src/generated/mutualOpenness.ts";
-import { datingFactsOf, datingStatementOf } from "@thenetwork/engine/src/packs/slop/profile.ts";
+import { datingFactsOf, datingInterests, datingStatementOf, datingTraits } from "@thenetwork/engine/src/packs/slop/profile.ts";
 
 export interface VisibleProfile {
   id: MemberId; name: string; age: number; matchable: boolean; paused: boolean;
@@ -25,11 +25,12 @@ export interface VisibleProfile {
 /** Defaults a matcher may assume for a field the agent has not learned yet (documented in the doc). */
 export const UNKNOWN_DEFAULTS = { ageSpread: 7, maxMiles: 25 };
 
-const num = (t: string) => Number(t.slice(t.indexOf("=") + 1));
-
 export function visibleProfiles(s: SlopSnapshot): Map<MemberId, VisibleProfile> {
   const byMember = new Map<MemberId, Facet[]>();
-  for (const f of s.facets) { const l = byMember.get(f.memberId) ?? []; l.push(f); byMember.set(f.memberId, l); }
+  for (const f of s.facets) {
+    if ((f.validFrom !== undefined && f.validFrom > s.now) || (f.validTo !== undefined && f.validTo < s.now)) continue;
+    const l = byMember.get(f.memberId) ?? []; l.push(f); byMember.set(f.memberId, l);
+  }
   const out = new Map<MemberId, VisibleProfile>();
   for (const m of s.members) {
     const tags = (byMember.get(m.id) ?? []).flatMap(f => f.tags.map(t => ({ t, f })));
@@ -45,8 +46,7 @@ export function visibleProfiles(s: SlopSnapshot): Map<MemberId, VisibleProfile> 
       const v = has(`slop:${k}:`)[0];
       if (v !== undefined) values[k] = v;
     }
-    const wants = has("slop:wants:"), self = has("slop:self:");
-    const interestFacets = (byMember.get(m.id) ?? []).filter(f => f.kind === "interest");
+    const { interests, shareableInterests } = datingInterests(byMember.get(m.id) ?? []);
     out.set(m.id, {
       id: m.id, name: m.name, age: m.age, matchable: canBeMatched(m.age) && m.prefs.romanceOptIn, paused: m.state === "paused",
       homeZip: zip, homeCity: (zipInfo.get(zip)?.city ?? m.homeCity) as SlopCity,
@@ -56,10 +56,10 @@ export function visibleProfiles(s: SlopSnapshot): Map<MemberId, VisibleProfile> 
       scope, maxMiles: has("slop:max_miles:")[0] ? Number(has("slop:max_miles:")[0]) : undefined,
       goal: has("slop:goal:")[0] as Goal | undefined, values,
       dealbreakers: has("slop:dealbreaker:") as Dealbreaker[],
-      interests: interestFacets.map(f => f.tags[0]!), shareableInterests: interestFacets.filter(f => f.scope === "shareable").map(f => f.tags[0]!),
+      interests, shareableInterests,
       activities: has("slop:activity:") as DateActivity[], usuallyFree: has("slop:free:") as Slot[],
-      wantsTraits: wants.length === TASTE_DIMS.length ? wants.map(num) : undefined,
-      selfTraits: self.length === TASTE_DIMS.length ? self.map(num) : undefined,
+      wantsTraits: datingTraits([...has("dating:wants:"), ...has("slop:wants:")]),
+      selfTraits: datingTraits([...has("dating:self:"), ...has("slop:self:")]),
       safetySignals: tags.filter(x => x.t.startsWith("safety:")).map(x => x.t),
       visiting: s.presence.filter(p => p.memberId === m.id && p.type === "temporary" && (p.from ?? 0) <= s.now && s.now < (p.to ?? Infinity)).map(p => p.city as unknown as SlopCity),
     });

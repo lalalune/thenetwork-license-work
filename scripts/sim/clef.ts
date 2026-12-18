@@ -51,6 +51,17 @@ export async function clefBlock(b: Block): Promise<void> {
   const P = CLEF_PINNED;
   const s = synthPhotos({ seed: P.seed, perCity: P.perCity });
   const fit = synthFit(s, { n: P.labels, seed: P.seed });
+  await b.run("clef fit: no missing, malformed or negative one-adult evidence enters training", () => {
+    const first = s.rows.values().next().value!;
+    const absent = { ...first };
+    delete absent["gate.one_adult"];
+    const rows = new Map(s.rows);
+    rows.set("missing_gate", absent);
+    for (const value of [NaN, 2, 0.1]) rows.set(`invalid_gate_${value}`, { ...first, "gate.one_adult": value });
+    const checked = fitClefWeights(rows, [], { version: "gate", fittedAt: "2026-10-09" });
+    expect(checked.report.usablePhotos).toBe(s.rows.size);
+    expect(checked.report.dropped.gated).toBe(4);
+  });
   const f2 = (x: number) => x.toFixed(3);
 
   b.gate(`clef fit: hidden overall ranking recovered from ${P.labels} labels (Kendall tau on ${s.test.length} unseen photos >= 0.6)`, fit.tau.overall >= 0.6, `tau ${f2(fit.tau.overall)} (placeholder ${f2(fit.placeholderTau.overall)})`);

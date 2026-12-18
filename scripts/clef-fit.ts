@@ -25,7 +25,7 @@ import { appendFile, mkdir, readdir, stat } from "node:fs/promises";
 import { hash32, cloudflareAiToken } from "../packages/core/src/index.ts";
 import { join, relative, sep } from "node:path";
 import { applyHead, CLEF_MODEL_IDS, WorkersAIClefRater, type ClefModel } from "../packages/engine/src/packs/slop/clef.ts";
-import { loadClefWeights, type ClefWeights } from "../packages/engine/src/packs/slop/clefWeights.ts";
+import { loadClefWeights, oneAdultVisible, type ClefWeights } from "../packages/engine/src/packs/slop/clefWeights.ts";
 import { auditRatings, formatAudit, type AuditMember } from "../packages/engine/src/packs/slop/clef-fit/audit.ts";
 import { estimateCost, planExtraction, runExtraction, type FeatureCacheRow, type ManifestRow } from "../packages/engine/src/packs/slop/clef-fit/features.ts";
 import { calibrateClefWeights, DIMS, fitClefWeights, formatFitReport, groupResiduals, parseLabel, type LabelledPair, type PhotoFlag } from "../packages/engine/src/packs/slop/clef-fit/fit.ts";
@@ -97,7 +97,7 @@ async function fit() {
 async function calibrate() {
   const wp = arg("weights"), pp = arg("population"), out = arg("out") ?? wp;
   if (!wp || !pp || !out) die("usage: pnpm run clef calibrate --weights clefWeights.json --population member-features.jsonl [--out file]");
-  const w = await loadClefWeights(wp), rows = [...(await featureRows(pp)).values()].filter(x => (x["gate.one_adult"] ?? 1) >= w.gate.oneAdult);
+  const w = await loadClefWeights(wp), rows = [...(await featureRows(pp)).values()].filter(x => oneAdultVisible(x["gate.one_adult"], w.gate.oneAdult));
   const c = calibrateClefWeights({ ...w, ...(w.provenance ? { provenance: { ...w.provenance, calibratedOn: `${rows.length} population rows (sha256 ${(await fileSha([pp])).slice(0, 12)}), ${new Date().toISOString().slice(0, 10)}` } } : {}) }, rows);
   await writePath(out, `${JSON.stringify(c, null, 2)}\n`);
   console.log(`calibrated ${c.version} on ${rows.length} rows: ${DIMS.map(d => `${d} mean ${c.calibration[d].mean.toFixed(3)} sd ${c.calibration[d].sd.toFixed(3)}`).join("; ")} -> ${out}`);
@@ -164,7 +164,7 @@ async function audit() {
   for (const r of rows) {
     let overall = Number(r.overall);
     if (!Number.isFinite(overall) && w && feats && r.photos?.length) {
-      const zs = r.photos.map(p => feats!.get(p)).filter((x): x is Record<string, number> => !!x && (x["gate.one_adult"] ?? 1) >= w!.gate.oneAdult).map(x => applyHead(w!, x).overall);
+      const zs = r.photos.map(p => feats!.get(p)).filter((x): x is Record<string, number> => !!x && oneAdultVisible(x["gate.one_adult"], w!.gate.oneAdult)).map(x => applyHead(w!, x).overall);
       if (zs.length) overall = zs.reduce((s, z) => s + z, 0) / zs.length;
     }
     if (!Number.isFinite(overall)) { unscored++; continue; }

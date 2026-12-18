@@ -19,7 +19,7 @@ import { networkPack } from "./packs/network/index.ts";
 import { SpatialIndex, type SpatialMemberInput } from "./spatialIndex.ts";
 import type { EngineInput, FeedbackRecord, InteractionRecord, NetworkEvent, RecentProposal, ReliabilityEvidence, Role } from "./types.ts";
 
-import type { Interval } from "./interval.ts";
+import { type Interval, validityIncludes } from "./interval.ts";
 export type { Interval };
 export const pairKey = (a: MemberId, b: MemberId) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
@@ -255,6 +255,20 @@ export class World {
     const memberIds = new Set(input.members.map(member => member.id));
     this.canonical = memberIdResolver(input, memberIds);
     const C = this.canonical;
+    const withheld = new Map<MemberId, string[]>();
+    if (pack.ontology.projectEvidence) {
+      const source = input.facets;
+      input = pack.ontology.projectEvidence(input, C);
+      this.input = input;
+      const retained = new Set(input.facets);
+      for (const f of source) {
+        if (retained.has(f) || !validityIncludes(f, this.now)) continue;
+        const id = C(f.memberId);
+        const values = withheld.get(id) ?? [];
+        values.push(f.value, ...f.tags);
+        withheld.set(id, values);
+      }
+    }
     this.dim = embed("dimension probe").length;
     const now = this.now;
 
@@ -472,6 +486,8 @@ export class World {
       const match = all.filter(f => (f.scope === "matchable" || f.scope === "shareable") && MATCH_KINDS.has(f.kind));
       const share = all.filter(f => f.scope === "shareable");
       const privateValues = all.filter(f => f.scope !== "shareable").map(f => f.value);
+      const withheldValues = withheld.get(m.id);
+      if (withheldValues) privateValues.push(...withheldValues);
       const caps = match.filter(f => CAP_KINDS.has(f.kind));
       const desires = match.filter(f => DESIRE_KINDS.has(f.kind));
       const tags = new Set<string>();

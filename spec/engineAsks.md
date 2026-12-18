@@ -46,6 +46,24 @@ pure def sometimesPublishesQuestions(s: AskRun): bool =
   s.phase == QuestionsPublished and countReservedQuestions(s, "a") > 0
 ```
 
+### A Network question needs an eligible request with no usable evidence
+
+For [F6](product/stories.md), the Network may ask one adult on the service's explicit recipient list about a live request. Use the request's permitted lane. Ask only when the member has no matching evidence beyond a general pool, no current opportunity and no previous Network clarification in the question history. Ask for a more specific aim if none was recognized, otherwise ask for interests or skills. The question contains no profile facts. A targeted search, an empty profile without a live request and a request in another app cannot start outreach.
+
+```quint
+type NetworkClarification = NoClarification | ClarifyAim | AskForInterests
+
+pure def networkClarification(eligibleRequest: bool, hasEvidence: bool, openOpportunity: bool,
+    alreadyAsked: bool, recognizedAim: bool): NetworkClarification =
+  if (not(eligibleRequest) or hasEvidence or openOpportunity or alreadyAsked) NoClarification
+  else if (recognizedAim) AskForInterests else ClarifyAim
+
+pure def lawClarificationNeedsAnUnansweredGap(eligibleRequest: bool, hasEvidence: bool, openOpportunity: bool,
+    alreadyAsked: bool, recognizedAim: bool): bool =
+  (networkClarification(eligibleRequest, hasEvidence, openOpportunity, alreadyAsked, recognizedAim) != NoClarification)
+    iff (eligibleRequest and not(hasEvidence) and not(openOpportunity) and not(alreadyAsked))
+```
+
 ### Slop finishes required questions before proposing optional ones
 
 Consider an adult profile with dating opt-in that is active and clear of holds. Ask about missing matching fields, seven days apart per question, while their individual ask count remains below the configured positive cap. Zero disables that cap. The optional questions become eligible after the required fields are complete.

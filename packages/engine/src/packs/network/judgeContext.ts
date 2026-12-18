@@ -15,10 +15,12 @@
 //
 // None of them ever contains hidden truth, names, member ids or labels. JSON key order is part of
 // the prompt bytes (and therefore of the evals cache key): do not reorder fields.
-import type { Category, City, Facet, MemberId, OpportunityKind, Presence, WorldSnapshot } from "@thenetwork/core";
+import type { Category, City, Facet, Intent, MemberId, OpportunityKind, Presence, WorldSnapshot } from "@thenetwork/core";
 import { DAY } from "@thenetwork/core";
 import { standingIntentDeadline, standingIntentLive } from "../../../../core/src/standing-intent.ts";
 import { buildExchangeJudgeContext } from "../../exchange.ts";
+import { laneProfile } from "../../filters.ts";
+import { laneFacets, laneIntent } from "./vectors.ts";
 import { validityIncludes } from "../../interval.ts";
 import { basisOf, boundaryRelevance, evidenceTag, isHypothesis, redactPrivate, scrubIds, STALE_DAYS, type EvidenceBasis } from "../../judgeCommon.ts";
 import type { Candidate } from "../../types.ts";
@@ -65,8 +67,25 @@ const everyone = (c: { participants: MemberId[]; via?: MemberId }) => [...c.part
 
 // ---- "public" (pass 1) ---------------------------------------------------------------------------
 
-/** The configuration being screened (no labels, no hidden truth). Structurally equal to evals ConfigSpec. */
+function reviewEvidence(w: World, c: Candidate) {
+  const lane = c.lane;
+  if (w.pack.id !== "ntwrk" || !lane) return undefined;
+  const profiles = new Map(c.participants.map(id => [id, laneProfile(w, c, id, lane)]));
+  return {
+    permitsFacet(f: Facet): boolean {
+      if (f.kind === "boundary" || f.kind === "preference" || f.kind === "availability_pattern") return true;
+      const profile = profiles.get(w.canonical(f.memberId));
+      return !!profile && laneFacets(w, profile).some(allowed => allowed.id === f.id);
+    },
+    permitsIntent(it: Intent): boolean {
+      const profile = profiles.get(w.canonical(it.memberId));
+      return !!profile && laneIntent(w, profile, it);
+    },
+  };
+}
+
 export interface ScreenConfig {
+  evidence?: ReturnType<typeof reviewEvidence>;
   participants: MemberId[];
   roles: Record<MemberId, string>;
   via?: MemberId;
@@ -133,7 +152,7 @@ export function buildPublicView(snap: WorldSnapshot, cfg: ScreenConfig, o: Publi
   for (let i = 0; i < snap.facets.length; i++) {
     const f = snap.facets[i]!;
     if (!refOf.has(f.memberId)) continue;
-    if (PUBLIC_SCOPES.has(f.scope) && validityIncludes(f, now)) {
+    if (PUBLIC_SCOPES.has(f.scope) && validityIncludes(f, now) && cfg.evidence?.permitsFacet(f) !== false) {
       let list = publicFacetsById.get(f.memberId);
       if (!list) { list = []; publicFacetsById.set(f.memberId, list); }
       list.push(f);
@@ -147,7 +166,7 @@ export function buildPublicView(snap: WorldSnapshot, cfg: ScreenConfig, o: Publi
   const liveIntentsById = new Map<MemberId, WorldSnapshot["intents"][number][]>();
   for (let i = 0; i < snap.intents.length; i++) {
     const it = snap.intents[i]!;
-    if (refOf.has(it.memberId) && standingIntentLive(it, now)) {
+    if (refOf.has(it.memberId) && standingIntentLive(it, now) && cfg.evidence?.permitsIntent(it) !== false) {
       let list = liveIntentsById.get(it.memberId);
       if (!list) { list = []; liveIntentsById.set(it.memberId, list); }
       list.push(it);
@@ -217,6 +236,7 @@ export function buildPublicView(snap: WorldSnapshot, cfg: ScreenConfig, o: Publi
 /** Engine side: the screen config for a candidate that already passed the hard filters. */
 export function screenConfigOf(w: World, c: Candidate): ScreenConfig {
   return {
+    evidence: reviewEvidence(w, c),
     participants: [...c.participants], roles: { ...c.roles }, via: c.via, kind: c.kind, category: c.category,
     objective: c.objective, city: c.city ?? w.get(c.participants[0]!)?.m.homeCity ?? "sf",
     window: c.window ?? { start: w.now, end: w.now + w.cfg.windowDays * DAY },
@@ -232,14 +252,15 @@ function countWarm(w: World, ids: MemberId[]) {
 }
 
 function buildCompactContext(w: World, c: Candidate) {
+  const evidence = reviewEvidence(w, c);
   const { refs } = refsFor(c.participants);
   const anchor = c.anchor?.type === "intent" ? w.intentById.get(c.anchor.id) : undefined;
   const participants = c.participants.map((id, i) => {
     const mi = w.get(id)!;
     return {
       ref: `P${i + 1}`, role: c.roles[id] ?? "peer", state: mi.m.state, preferred_formats: mi.m.prefs.formats,
-      shareable: mi.share.filter(f => f.kind !== "boundary").map(f => `${f.kind}: ${f.value}`).slice(0, 8),
-      context_do_not_quote: mi.match.filter(f => f.scope === "matchable").map(f => `${f.kind}: ${f.value}`).slice(0, 6),
+      shareable: mi.share.filter(f => f.kind !== "boundary" && evidence?.permitsFacet(f) !== false).map(f => `${f.kind}: ${f.value}`).slice(0, 8),
+      context_do_not_quote: mi.match.filter(f => f.scope === "matchable" && evidence?.permitsFacet(f) !== false).map(f => `${f.kind}: ${f.value}`).slice(0, 6),
       own_request: anchor?.memberId === id ? `${anchor.objective}` : undefined,
     };
   });
@@ -381,6 +402,7 @@ export function buildDeepContext(w: World, c: Candidate, o: DeepContextOptions =
   const window = c.window ?? { start: now, end: now + w.cfg.windowDays * DAY };
   const anchorIntent = c.anchor?.type === "intent" ? w.intentById.get(c.anchor.id) : undefined;
   const snap = w.input;
+  const evidence = reviewEvidence(w, c);
   const worldIdx = deepWorldIndexOf(w);
 
   const people = ids.map((id): DeepPerson => {
@@ -389,7 +411,7 @@ export function buildDeepContext(w: World, c: Candidate, o: DeepContextOptions =
     const m = mi.m;
     const all = worldIdx.facetsByMember.get(id) ?? [];
     const seenFactKeys = new Set<string>();
-    const facts: DeepFact[] = all.filter(f => f.scope === "shareable" || f.scope === "matchable")
+    const facts: DeepFact[] = all.filter(f => (f.scope === "shareable" || f.scope === "matchable") && evidence?.permitsFacet(f) !== false)
       .map(f => {
         const x = f as FacetX;
         const at = typeof x.observedAt === "number" ? x.observedAt : f.validFrom;
@@ -433,7 +455,7 @@ export function buildDeepContext(w: World, c: Candidate, o: DeepContextOptions =
       },
       facts,
       ...(sources !== undefined ? { connected_sources: summarizeConnectedSources(sources, now) } : {}),
-      intents: mi.intents.map(it => ({
+      intents: mi.intents.filter(it => evidence?.permitsIntent(it) !== false).map(it => ({
         objective: scrub(it.objective), category: it.category,
         ...(it.details ? { details: scrub(it.details) } : {}), ...(it.desiredPeople ? { desired_people: scrub(it.desiredPeople) } : {}),
         created_days_ago: daysAgo(it.createdAt), expires_in_days: dayCeil((standingIntentDeadline(it) - now) / DAY),

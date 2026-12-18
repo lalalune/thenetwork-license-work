@@ -123,7 +123,7 @@ export function explain(w: World, c: Candidate, verdict?: JudgeVerdict | null, d
         const mo = w.get(o)!;
         const ev = (c.evidence[o] ?? []).map(fid => mo.share.find(f => f.id === fid)).filter((f): f is Facet => !!f);
         let f = ev[0];
-        if (!f) {
+        if (!f && !(c.lane && w.pack.vectors?.evidenceFacets)) {
           const q = w.get(me)!.profileEmb;
           f = mo.share.filter(x => x.kind !== "boundary" && x.kind !== "preference" && x.kind !== "availability_pattern")
             .map(x => ({ f: x, s: cosine(q, mo.facetEmb.get(x.id) ?? []) }))

@@ -51,6 +51,36 @@ const pool = (prefix: string, is: Dater["is"], count: number): Dater[] =>
   }));
 
 describe("slop.date private standing", () => {
+  test("an incomplete response cannot supply adulthood or a synthetic rating", async () => {
+    const scores = { "rate.face": { score: 6 }, "rate.body": { score: 4 }, "rate.overall": { score: 5 } };
+    const valid = { "gate.one_adult": { noul: 0.95 }, ...scores };
+    const rateResponses = (...answers: unknown[]) => {
+      let next = 0;
+      const rater = new WorkersAIClefRater({ token: "t", accountId: "a", fetch: async () => {
+        const response = answers[next++];
+        return { ok: true, status: 200, json: async () => ({ success: true, result: { answers: response } }) };
+      } });
+      return rater.rate(ADULT, photoBytes(answers.length));
+    };
+    for (const noul of [undefined, null, "0.99", true, 1.2, -1, Number.NaN, 0.2]) {
+      expect(await rateResponses({ ...scores, "gate.one_adult": { noul } })).toBeNull();
+    }
+    expect(await rateResponses({ "gate.one_adult": { noul: 1 } })).toBeNull();
+    expect(await rateResponses({ ...valid, "rate.body": { score: "3" } })).toBeNull();
+    expect(await rateResponses({ ...valid, "rate.face": { probabilities: [1] } })).toBeNull();
+    expect(await rateResponses(scores, valid)).toEqual(await rateResponses(valid));
+    expect(await rateResponses({ ...valid, "rate.face": { probabilities: [0, 0, 0, 0, 0, 0, 1] } })).toEqual(await rateResponses(valid));
+    expect(await rateResponses(valid)).toMatchObject({ photos: 1 });
+  });
+
+  test("a failed scorer returns no partial aggregate", async () => {
+    const good = clefAnswering([4]);
+    let call = 0;
+    const rater = new WorkersAIClefRater({ token: "t", accountId: "a", retries: 0, fetch: async (url, init) =>
+      call++ === 0 ? good(url, init) : { ok: false, status: 503, json: async () => ({ success: false }) } });
+    await expect(rater.rate(ADULT, photoBytes(2))).rejects.toThrow("Workers AI 503");
+  });
+
   test("the production rater reports how many photos it rated and how much they disagree", async () => {
     const agreeing = await rate([4, 4, 4, 4]);
     const disagreeing = await rate([1, 5, 2]);

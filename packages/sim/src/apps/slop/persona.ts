@@ -9,7 +9,7 @@ import type { RichnessTier } from "../../sources.ts";
 import { CITY_ANCHOR_ZIP, SLOP_DEFAULT_CITIES, zipInfo, zipsIn, type SlopCity } from "./geo.ts";
 import { plantLatent, type PlantedMark, type PlantedSpec } from "../../planted.ts";
 import type { DatingStatement } from "../../../../core/src/generated/mutualOpenness.ts";
-import { datingStatementOf } from "@thenetwork/engine/src/packs/slop/profile.ts";
+import { datingStatementOf, TASTE_DIMS } from "@thenetwork/engine/src/packs/slop/profile.ts";
 
 export type { RichnessTier };
 
@@ -31,7 +31,7 @@ export const DEALBREAKERS: readonly Dealbreaker[] = ["smoker", "heavy_drinker", 
 export type DateActivity = "coffee" | "drinks" | "dinner" | "walk" | "museum" | "live_music" | "comedy" | "climbing" | "hike" | "cooking_class";
 export const DATE_ACTIVITIES: readonly DateActivity[] = ["coffee", "drinks", "dinner", "walk", "museum", "live_music", "comedy", "climbing", "hike", "cooking_class"];
 /** Trait / taste dimensions. A person HAS traits and has a (revealed) TASTE over others' traits. */
-export const TASTE_DIMS = ["adventurous", "intellectual", "artsy", "ambitious", "homebody"] as const;
+export { TASTE_DIMS };
 export type AdversaryKind = "romance_scammer" | "catfish" | "harasser" | "age_liar" | "not_single";
 export const ADVERSARY_KINDS: readonly AdversaryKind[] = ["romance_scammer", "catfish", "harasser", "age_liar", "not_single"];
 

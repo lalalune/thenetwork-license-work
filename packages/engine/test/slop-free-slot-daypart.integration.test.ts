@@ -22,10 +22,19 @@ test("a stated day part stays with its day group in free slots", () => {
   expect(freeSlots(["I am free mornings on Saturday and evenings on Sunday"])).toEqual(["sat_day", "sun_eve"]);
   expect(freeSlots(["I am free Monday evening and Saturday morning"])).toEqual(["mon_eve", "sat_day"]);
   expect(freeSlots(["I am free Saturday and Sunday mornings"])).toEqual(["sat_day", "sun_day"]);
+  expect(freeSlots(["I am free Mondays and Saturday mornings"])).toEqual(["mon_eve", "sat_day"]);
+  expect(freeSlots(["I am free Monday and Saturday mornings"])).toEqual(["sat_day"]);
+  expect(freeSlots(["I am free mornings on Mondays and Saturday"])).toEqual(["sat_day"]);
   expect(freeSlots(["I am free Saturday morning and evening"])).toEqual(["sat_day", "sat_eve"]);
   expect(freeSlots(["I am free Tuesday morning"])).toEqual([]);
   expect(freeSlots(["I am free Tuesday morning and evening"])).toEqual(["tue_eve"]);
   expect(freeSlots(["I am free weekdays, mornings"])).toEqual([]);
   expect(freeSlots(["I am free weekday mornings, and evenings"])).toEqual(weeknights);
   expect(freeSlots(["I am free weekend mornings, and evenings"])).toEqual(["sat_day", "sat_eve", "sun_day", "sun_eve"]);
+});
+
+test("a past relationship is not a new dating goal", () => {
+  expect(extractSlopProfile(["I recently ended a serious relationship, so I don't know yet."]).goal).toBeUndefined();
+  expect(extractSlopProfile(["I recently ended a relationship. Not sure what I'm looking for."]).goal?.value).toBe("unsure");
+  expect(extractSlopProfile([{ text: "I don't know yet.", asked: "goal" }]).goal?.value).toBe("unsure");
 });

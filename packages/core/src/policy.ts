@@ -1,6 +1,6 @@
 import type { AgeSide } from "./generated/friendIntroAge.ts";
 import { adultAge, ageConjunctionAllowed, ageInRange, ageQualifierFollows, fractionalAgeEvidence, joinableAge, matchableAge, maxAge, minMemberAge, ownAgeEvidenceAllowed, ownYouthCueAllowed, precedingBirthdayAge } from "./generated/memberAge.ts";
-import { asciiDigits, textVariants } from "./guard.ts";
+import { asciiDigits, plainVariants, textVariants } from "./guard.ts";
 import type { Member } from "./types.ts";
 
 export type { AgeSide } from "./generated/friendIntroAge.ts";
@@ -219,6 +219,7 @@ const RELAY_BIRTHDAY_END = `(?:${AGE_BIRTHDAY_END}|${RELAY_QUOTE_END})`;
 const RELAY_ESTIMATE_END = `(?:${RELAY_NEAR_BIRTHDAY}${RELAY_BIRTHDAY_END}|(?:\\s*${BIRTHDAY_AGE_MARKER})?(?:${AGE_FORM_END}|${RELAY_QUOTE_END}))`;
 const RELAY_UNDER13_ESTIMATE_END = `(?:${RELAY_NEAR_BIRTHDAY}${RELAY_BIRTHDAY_END}|\\s*${BIRTHDAY_AGE_MARKER}(?:${AGE_FORM_END}|${RELAY_QUOTE_END}))`;
 const RELAY_BIRTHDAY_ESTIMATES = [
+  new RegExp(String.raw`\b(?:${AGE_FORM_SELF}(?:${RELAY_TURNING_APPROXIMATION}|${AGE_FORM_QUALIFIER})|i(?:(?:'ll| will) be| turn)\s+)${RELAY_ANY_NEXT_AGE}${AGE_DISTANT_BIRTHDAY_AFTER_AGE}${RELAY_BIRTHDAY_END}`, "g"),
   new RegExp(`\\b${AGE_FORM_SELF}${RELAY_AGE_APPROXIMATION}${RELAY_TEEN_NEXT_AGE}${RELAY_ESTIMATE_END}`, "g"),
   new RegExp(`\\b${AGE_FORM_SELF}${RELAY_AGE_APPROXIMATION}${RELAY_ANY_NEXT_AGE}${RELAY_UNDER13_ESTIMATE_END}`, "g"),
   new RegExp(`\\bi(?:(?:'ll| will) be| turn)\\s+${RELAY_ANY_NEXT_AGE}${RELAY_NEAR_BIRTHDAY}${RELAY_BIRTHDAY_END}`, "g"),
@@ -260,7 +261,7 @@ function ownsRelayEstimate(text: string, start: number, end: number): boolean {
 
 function relayAgeReadings(text: string): string[] {
   const readings = new Set<string>();
-  for (const variant of textVariants(text)) {
+  for (const variant of plainVariants(text).flatMap(raw => textVariants(normalizeAgeInitialism(raw)))) {
     const folded = asciiDigits(variant);
     readings.add(folded);
     readings.add(folded.replace(/\b\d(?:[ \t]\d)+\b/g, spaced => spaced.replace(/[ \t]/g, "")));

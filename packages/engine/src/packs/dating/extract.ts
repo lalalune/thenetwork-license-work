@@ -3,9 +3,10 @@ import { precedingBirthdayAge } from "../../../../core/src/generated/memberAge.t
 import { slopHomeSpellingAllowed, slopRadiusContextAllowed, slopRadiusMilesInBounds, slopSelfShorthandAllowed } from "../../../../core/src/generated/slopOnboarding.ts";
 import { AGE_AND_CLAUSE, AGE_BIRTHDAY_AFTER_AGE, AGE_BIRTHDAY_END, AGE_CURRENT_ADVERB, AGE_DISTANT_BIRTHDAY_AFTER_AGE, AGE_LOOSE_TAIL, AGE_NUMBER_END, AGE_PART, AGE_STATED_BIRTHDAY, ARTICLE_AGE_END, CITY_IDS, NOT_DISTANT_BIRTHDAY, UNTRUSTED_NOTE, ageBeforeConjunction, agePartEvidenceOf, canBeMatched, canJoin, fenceUntrusted, maskPii, MIN_MEMBER_AGE, normalizeAgeInitialism, ownYouthCue, tryChatJson, unquotedOwnAgeEvidence } from "@thenetwork/core";
 import { INTERESTS } from "../network/vocabulary.ts";
-import type { Gender, Goal, Slot } from "./profile.ts";
-import { SLOTS } from "./profile.ts";
+import { SLOTS, TASTE_DIMS, type Gender, type Goal, type Slot } from "./profile.ts";
 import { isKnownZip, ZIPS } from "./zips.ts";
+
+export { TASTE_DIMS };
 
 export const DEALBREAKER_IDS = ["smoker", "heavy_drinker", "has_kids", "wants_kids", "no_kids_ever", "religious", "nonreligious", "right_politics", "left_politics"] as const;
 export type Dealbreaker = (typeof DEALBREAKER_IDS)[number];
@@ -383,6 +384,7 @@ function segmentsOf(s: Sentence): Sentence[] {
   return out;
 }
 const THIRD_PARTY = /\b(?:my (?:friend|friends|sister|brother|roommate|mom|mum|dad|ex|coworker|cousin|bff)|(?:she|he|they) (?:said|says|told|dates?|is into|likes?|wants?))\b|\bthis app is for\b/;
+const otherSpeaker = (text: string) => THIRD_PARTY.test(text.replace(/\bmy (?=friends (?:would )?(?:describe me|say i))/g, ""));
 function readSeeks(t0: string, asked?: OnboardField): SeekReading {
   const t = t0.replace(/\bnot (?:just|only)\b/g, m => " ".repeat(m.length));
   const out: SeekReading = { neg: [], additive: false };
@@ -733,6 +735,9 @@ function readLocation(t: string, asked: OnboardField | undefined, market?: City)
 export const coarsePlace = (text: string): boolean => BOROUGH.test(normText(text));
 
 const WANT_CTX = /\b(?:look(?:ing|in'?)?\s+(?:for|4)|lf|want|wanting|wanna|seeking|hoping (?:for|to)|hope to find|ready for|ready to|after|open to|into|interested in|in it for|here for|searching for|trying to find|tryna find|tryna|down for|prefer|ideally|goal is|aiming for)\b/;
+const pastRelationship = (text: string, at: number) =>
+  /\b(?:out of|ended|ending|left|leaving|after|my last|ex)\b/.test(text.slice(Math.max(0, at - 20), at));
+
 function readGoal(t: string, asked: OnboardField | undefined): Cand<Goal> | undefined {
   let best: Cand<Goal> | undefined;
   const bare = asked === "goal" || asked === "dealbreakers";
@@ -745,7 +750,7 @@ function readGoal(t: string, asked: OnboardField | undefined): Cand<Goal> | unde
     }
     for (const m of all(/\b(?:long[- ]?term|ltr|something serious|someone serious|serious relationship|a relationship|relationship|real relationship|a partner|life partner|my person|future spouse|spouse|soulmate|love of my life|the one|marriage|to get married|to marry|marry|wife|husband|settle down|settling down|something real|something lasting|commitment|committed|monogam(?:y|ous)|forever person)\b/, x)) {
       if (negated(x, m.index, 4)) continue;
-      if (/\b(?:out of|ended|ending|left|leaving|after|my last|ex)\b/.test(x.slice(Math.max(0, m.index - 20), m.index))) continue;
+      if (pastRelationship(x, m.index)) continue;
       const prefix = x.slice(0, m.index);
       const tail = x.slice(m.index + m[0].length);
       const startsGoal = /^(?:something\s+|a\s+|an?\s+)?(?:long[- ]?term|ltr|serious|relationship|marriage)/.test(m[0]);
@@ -763,7 +768,9 @@ function readGoal(t: string, asked: OnboardField | undefined): Cand<Goal> | unde
         && /^\s*(?:yes|yeah|yep|yup|ya|ye|right|correct|exactly)[,!\s]+$/.test(prefix)
         && /^(?:see(?:ing)? where (?:it|things) go(?:es)?|go with the flow)$/.test(m[0])
         && !/\b(?:distance|miles?|far|near|city|location|zip|neighborhood|area|men|women|man|woman|gender|age|older|younger|activities?|coffee|drinks|dinner|walk|smoking|smokers?|kids?|dealbreakers?|time|evenings?|weekends?|trans)\b/.test(tail);
-      if (!(bare || affirmedUnsure || /\b(?:casual|serious|relationship|long term|looking for|lookin for)\b/.test(s.text))) continue;
+      const statedGoal = [...all(/\b(?:casual|serious|relationship|long term|looking for|lookin for)\b/, s.text)]
+        .some(cue => !pastRelationship(s.text, cue.index));
+      if (!(bare || affirmedUnsure || statedGoal)) continue;
       if (best && best.start >= s.start) continue;
       best = cand<Goal>("unsure", s, m, 0.85);
     }
@@ -857,9 +864,10 @@ const INTEREST_LEX: [string, RegExp][] = [
   ["board_games", /\bboard ?games?\b|\bcatan\b|\bd&d\b|\bdnd\b|\bdungeons\b/], ["chess", /\bchess\b/], ["volunteering", /\bvolunteer(?:ing)?\b/], ["urbanism", /\burbanism\b|\burban planning\b|\btransit nerd\b/],
   ["dogs", /\bdogs?\b|\bmy pup\b|\bpuppy\b|\bdoggo\b/], ["meditation", /\bmeditat(?:e|ion|ing)\b/], ["yoga", /\byoga\b/], ["dancing", /\bdanc(?:e|ing)\b|\bsalsa\b|\bbachata\b/],
   ["writing", /\bwriting\b|\bwriter\b|\bpoetry\b/], ["gardening", /\bgardening\b|\bplant (?:mom|dad|parent|lady|guy)\b|\bhouseplants\b/],
+  ["parenting", /\bparenting\b/],
 ];
 const INTEREST_TAGS = new Set(INTERESTS.map(i => i.tag));
-const PARTNER_CTX = /\b(?:someone who|somebody who|a (?:guy|girl|woman|man|person|partner) who|partner who|anyone who|people who|men who|women who|guys who|girls who|looking for someone)\b/;
+const PARTNER_INTERESTS = /\b(?:someone who|somebody who|a (?:guy|girl|woman|man|person|partner) who|partner who|anyone who|people who|men who|women who|guys who|girls who|looking for someone|my type is|i click with)\b.*?(?=\bi(?:\s+(?:love|like|enjoy|play|do)|'?m into)\b|$)/g;
 const ACT_LEX: [DateActivity, RegExp, boolean][] = [
   ["coffee", /\bcoffee\b(?! (?:nerd|snob|geek))|\bcafe\b|\ba coffee\b/, false], ["drinks", /\bdrinks?\b|\bcocktails?\b|\bbeers?\b|\bwine bars?\b|\bhappy hour\b|\ba bar\b/, true],
   ["dinner", /\bdinner\b|\bdinners\b|\beating out\b|\brestaurants?\b|\bnew restaurants\b/, true], ["walk", /\bwalks?\b|\bstroll\b/, false], ["museum", /\bmuseums?\b|\bgallery\b|\bgalleries\b|\bthe met\b|\bmoma\b|\bexhibits?\b/, true],
@@ -873,7 +881,9 @@ const LIKE_CTX = /\b(?:into|love|loves|like|likes|enjoy|enjoys|big on|fan of|obs
 function readInterests(t: string, asked: OnboardField | undefined): { interests: Cand<string>[]; activities: Cand<DateActivity>[] } {
   const interests: Cand<string>[] = [], activities: Cand<DateActivity>[] = [];
   for (const s of sentences(t)) {
-    if (PARTNER_CTX.test(s.text) || /\bdeal ?breakers?\b/.test(s.text)) continue;
+    const mask = (m: string) => " ".repeat(m.length);
+    s.text = s.text.replace(QUOTED_SPAN, mask).replace(PARTNER_INTERESTS, mask).trimEnd();
+    if (!s.text || otherSpeaker(s.text) || /\bdeal ?breakers?\b/.test(s.text)) continue;
     const date = asked === "activities" || DATE_CTX.test(s.text) || (asked === undefined && AFFIRMED_COFFEE_WALK.test(s.text));
     const like = asked === "interests" || LIKE_CTX.test(s.text) || /^\s*[a-z ,&+\/']+$/.test(s.text) && s.text.split(/\s+/).length <= 8;
     for (const [tag, rx] of INTEREST_LEX) for (const m of all(rx, s.text)) {
@@ -924,6 +934,12 @@ function namedDaySlots(text: string): Slot[] {
   toks.forEach((k, i) => {
     if (k.day !== undefined) {
       if (prevPart) group = [];
+      const prior = toks[i - 1];
+      if (!lead.length && prior?.day !== undefined && blanked.slice(prior.at, prior.end).endsWith("days")
+        && !blanked.slice(k.at, k.end).endsWith("days")) {
+        pending.forEach(d => bare.add(d));
+        pending = [];
+      }
       pending.push(k.day);
       prevPart = false;
       return;
@@ -1006,16 +1022,16 @@ function readFree(t: string, asked: OnboardField | undefined): { add: Cand<Slot>
   return { add: add.filter(c => !remove.includes(c.value)), remove };
 }
 
-export const TASTE_DIMS = ["adventurous", "intellectual", "artsy", "ambitious", "homebody"] as const;
-const TASTE_LEX: RegExp[] = [
-  /\b(?:adventurous|spontaneous|outdoorsy|daredevil|thrill[ -]?seeking)\b/,
-  /\b(?:intellectual|bookish|nerdy|brainy|cerebral|well[ -]?read|curious)\b/,
-  /\b(?:artsy|creative|artistic)\b/,
-  /\b(?:ambitious|driven|motivated|career[ -]?focused|goal[ -]?oriented)\b/,
-  /\b(?:homebody|cozy|cosy|stay[ -]?at[ -]?home)\b/,
-];
+const TASTE_LEX: Record<(typeof TASTE_DIMS)[number], RegExp> = {
+  adventurous: /\b(?:adventurous|spontaneous|outdoorsy|daredevil|thrill[ -]?seeking)\b/,
+  intellectual: /\b(?:intellectual|bookish|nerdy|brainy|cerebral|well[ -]?read|curious)\b/,
+  artsy: /\b(?:artsy|creative|artistic)\b/,
+  ambitious: /\b(?:ambitious|driven|motivated|career[ -]?focused|goal[ -]?oriented)\b/,
+  homebody: /\b(?:homebody|cozy|cosy|stay[ -]?at[ -]?home)\b/,
+};
 const TYPE_WANTS_CUE = /\b(?:my type is|i click with|kind of person i|type of person i|looking for someone|someone who'?s|i'?m into (?:\w+ )?(?:people|guys|girls|men|women)|i like (?:\w+ )?(?:people|guys|girls|men|women))\b/;
 const TYPE_SELF_CUE = /\b(?:friends (?:would )?(?:describe me|say i'?m|say i am)|describe myself|describe me as|people describe me)\b/;
+const TYPE_CUE = new RegExp(TYPE_SELF_CUE.source + "|" + TYPE_WANTS_CUE.source);
 const QUOTED_SPAN = /"[^"]*"|(?<![a-z0-9])'[^']*'(?![a-z0-9])/g;
 const REPORTED_SPEECH = /\b(?:she|he|they|my (?:friend|sister|brother|roommate|mom|mum|dad|ex|coworker|cousin|bff))\s+(?:said|says|told)\b/;
 
@@ -1023,19 +1039,21 @@ function readTypeTraits(t: string): { typeWants?: Cand<number[]>; typeSelf?: Can
   const wantsDims = new Set<number>(), selfDims = new Set<number>();
   let wantsAt: Sentence | undefined, selfAt: Sentence | undefined;
   for (const s of sentences(t)) {
-    const text = s.text.replace(QUOTED_SPAN, " ");
-    if (/\bwhat if\b/.test(text)) continue;
-    const self = TYPE_SELF_CUE.test(text) && !REPORTED_SPEECH.test(text);
-    const wants = !self && TYPE_WANTS_CUE.test(text) && !THIRD_PARTY.test(text);
-    if (!self && !wants) continue;
-    TASTE_LEX.forEach((rx, i) => {
-      for (const m of all(rx, text)) {
-        if (negated(text, m.index, 4)) continue;
-        (self ? selfDims : wantsDims).add(i);
-      }
-    });
-    if (self && selfDims.size && !selfAt) selfAt = s;
-    if (wants && wantsDims.size && !wantsAt) wantsAt = s;
+    const text = s.text.replace(QUOTED_SPAN, m => " ".repeat(m.length));
+    if (/\bwhat if\b/.test(text) || REPORTED_SPEECH.test(text)) continue;
+    const cues = [...all(TYPE_CUE, text)];
+    const thirdParty = otherSpeaker(text);
+    for (const [index, cue] of cues.entries()) {
+      const self = TYPE_SELF_CUE.test(cue[0]);
+      if (!self && thirdParty) continue;
+      const clause = { start: s.start + cue.index, text: text.slice(cue.index, cues[index + 1]?.index) };
+      const dims = self ? selfDims : wantsDims;
+      TASTE_DIMS.forEach((name, i) => {
+        for (const m of all(TASTE_LEX[name], clause.text)) if (!negated(text, cue.index + m.index, 4)) dims.add(i);
+      });
+      if (self && dims.size) selfAt ??= clause;
+      if (!self && dims.size) wantsAt ??= clause;
+    }
   }
   const vec = (dims: Set<number>) => TASTE_DIMS.map((_, i) => dims.has(i) ? 1 : 0);
   return {

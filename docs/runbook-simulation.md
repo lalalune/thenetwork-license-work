@@ -47,7 +47,7 @@ Key operational guarantees:
 
 | Part | Where | What it does |
 |---|---|---|
-| Synthetic members | `data/synthetic/v1` | 500 members (250 SF, 250 NYC) with public profiles and hidden truth. The Network runs use the 250 NYC members. |
+| Synthetic members | `pnpm run data:sync` | 500 members (250 SF, 250 NYC) with public profiles and hidden truth. The Network runs use the 250 NYC members. |
 | World | `packages/sim/src/world.ts` | Runs members in simulated time (`SimClock`), delivers messages, decides outcomes, writes run records |
 | Persona agents | `packages/sim/src/agent/` | Decide how each member replies (deterministic policy). An optional LLM writes the words. |
 | Oracle | `packages/sim/src/oracle.ts` | The hidden answer key: who would accept, show up and enjoy a meeting |
@@ -284,13 +284,11 @@ A bug fix needs one scenario or test that fails before the fix and passes after 
 
 ## 5. The synthetic dataset
 
-Owner: the synthetic-data maintainer (`scripts/synthetic`, `data/synthetic`). Do not change it in a Network or Observatory PR. Ask the owner.
-
-- `scripts/synthetic/generate.ts` makes `data/synthetic/v1`. Everything except the LLM text is a pure function of the seed. LLM text comes from `defaultLLM()` (gpt-6-luna) and is cached in `runs/synthetic-cache/`.
-- `scripts/synthetic/validate.ts` checks the dataset against the core types and the privacy and safety rules.
-- The hidden truth is in `hidden_truth.jsonl`, separate from the public files.
-
-**Caution:** `generate.ts` without `--dry-run` overwrites `data/synthetic/v1`. `validate.ts` without `--out` writes `data/synthetic/v1/validation.json`.
+The [dataset guide](../data/synthetic/README.md) describes the version and the
+hidden-data boundary. Run `pnpm run data:sync` once after installation or a
+revision change. Run `pnpm run data:sync --check` for an offline integrity
+check. The simulator reads the local copy. Generation and reports write under
+`runs/`. Use `--dir` for a separate historical replay.
 
 ```bash
 node --import tsx --env-file-if-exists=.env scripts/synthetic/generate.ts --dry-run                  # cache hits and misses; writes nothing; no API calls

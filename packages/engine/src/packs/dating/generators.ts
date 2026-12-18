@@ -10,7 +10,7 @@ import type { Candidate } from "../../types.ts";
 import { pairKey, type World } from "../../world.ts";
 import { limitMiles, mutualMarkets } from "./geo.ts";
 import type { SlopPackOptions } from "./options.ts";
-import { cellIn, datingMarkets, datingStatementOf, slopProfiles, type SlopProfile } from "./profile.ts";
+import { cellIn, datingMarkets, datingStatementOf, slopProfiles, TYPE_SIGNAL, type SlopProfile } from "./profile.ts";
 import { SLOP_LANE, SLOP_MATCH_LANE } from "./rules.ts";
 import { DateStandings, UNKNOWN_DATE_STANDING } from "./standing.ts";
 import { datePackBound, datePackClassCap, datePackClassKey } from "./packBound.ts";
@@ -38,7 +38,6 @@ function datingMemberships(memberId: MemberId, p: SlopProfile, markets: readonly
   return ordered.map((market, i) => ({ id: i === 0 ? memberId : `${memberId}@${market}`, market }));
 }
 
-const TYPE_SIGNAL = 0.3;
 const typeTags = (dims: readonly number[] | undefined): string[] =>
   (dims ?? []).flatMap((x, i) => (x >= TYPE_SIGNAL ? [`type:${i}:high`] : x <= -TYPE_SIGNAL ? [`type:${i}:low`] : []));
 

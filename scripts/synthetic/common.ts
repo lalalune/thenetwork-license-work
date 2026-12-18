@@ -2,6 +2,9 @@ import { createHash as hashForNode } from "node:crypto";
 // Shared constants and record types for the synthetic member dataset (data/synthetic/).
 // Every record is SYNTHETIC: invented people, invented names, fictional contact details.
 import { fileAt } from "../../packages/core/src/runtime/files.ts";
+import pin from "../../data/synthetic/revision.json" with { type: "json" };
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   Category, City, NetworkCity, Edge, EdgeType, Facet, FacetKind, Intent, Member, ParticipationState, Presence,
@@ -23,7 +26,8 @@ export const PER_CITY = 250;
 // fileURLToPath, not URL.pathname: a URL pathname is percent-encoded, so a checkout under a path
 // with non-ASCII characters (or a literal "%") reads files that do not exist.
 export const REPO = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
-export const DATA_DIR = `${REPO}/data/synthetic/${DATASET_VERSION}`;
+export const PINNED_DIR = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "thenetwork", "synthetic", pin.revision, pin.version);
+export const DATA_DIR = process.env.THENETWORK_DATA_DIR || PINNED_DIR;
 export const CACHE_DIR = `${REPO}/runs/synthetic-cache/${DATASET_VERSION}`; // gitignored
 
 export const FILES = {
@@ -71,6 +75,12 @@ export type Segment = "adult" | "minor";
 export type EdgeRelation = "invite" | "vouch" | "friend" | "coworker" | "roommate" | "block";
 
 export interface MemberProfile {
+  birth?: { date: string; localTime: string; timeZone: string; utc: string; city: string; latitude: number; longitude: number; sunSign: string; risingSign: string; sunLongitude: number; ascendantLongitude: number };
+  detail?: {
+    background: string;
+    personality: { motivation: string; firstImpression: string };
+    interview: { question: string; answer: string; facetId: string }[];
+  };
   pronouns: string;
   neighborhood: string;
   borough?: string;
@@ -90,7 +100,7 @@ export interface MemberProfile {
   /** Chat history length with the agent. */
   chatMessages: number;
 }
-export interface MemberRecord extends Member { synthetic: true; segment: Segment; profile: MemberProfile }
+export interface MemberRecord extends Member { synthetic: true; segment: Segment; profile: MemberProfile; location?: { zipCode: string; neighborhood: string; city: string; state: string; country: string; timeZone: string; borough?: string } }
 export interface FacetRecord extends Facet { synthetic: true }
 export interface IntentRecord extends Intent { synthetic: true }
 export interface PresenceRecord extends Presence { synthetic: true }
@@ -132,6 +142,7 @@ export interface Manifest {
   synthetic: true;
   dataset: string;
   datasetVersion: string;
+  layout?: "person";
   generatorVersion: string;
   simGeneratorSourceSha256: string;
   seed: number;
@@ -171,7 +182,18 @@ export const HIDDEN_ONLY_KEYS = [
   "gender", "workplace", "personaPublic",
 ];
 
+export async function readCorpusText(path: string): Promise<string> {
+  if (!path.startsWith(PINNED_DIR + "/")) return fileAt(path).text();
+  const name = [...Object.values(FILES), "dating.jsonl" as const].find(file => path === PINNED_DIR + "/" + file);
+  if (!name) throw new Error("Unexpected file in pinned corpus");
+  const file = fileAt(path);
+  if (!await file.exists()) throw new Error("Synthetic corpus missing. Run pnpm run data:sync");
+  const text = await file.text();
+  if (sha256(text) !== pin.sha256[name]) throw new Error("Synthetic corpus integrity error in " + name);
+  return text;
+}
+
 export const readJsonl = async <T = any>(path: string): Promise<T[]> =>
-  (await fileAt(path).text()).split("\n").filter(l => l.trim()).map(l => JSON.parse(l) as T);
+  (await readCorpusText(path)).split("\n").filter(l => l.trim()).map(l => JSON.parse(l) as T);
 
 export const sha256 = (s: string) => hashForNode("sha256").update(s).digest("hex");

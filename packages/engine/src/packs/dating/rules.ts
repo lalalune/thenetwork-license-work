@@ -38,6 +38,7 @@ export function needsBasics(p: SlopProfile): boolean {
 
 export function reviewReason(p: SlopProfile, o: SlopPackOptions): string | null {
   if (p.review === "confirmed") return "review_confirmed";
+  if (p.ageVerified === false) return "verification_failed";
   const cleared = p.review === "cleared";
   if (!cleared && p.verification.some(t => t.endsWith(":fail"))) return "verification_failed";
   if (o.verification.required && !(p.verification.includes("verify:liveness:pass") && p.verification.includes("verify:age:pass"))) return "unverified";

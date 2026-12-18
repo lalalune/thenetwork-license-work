@@ -1,10 +1,43 @@
-# Synthetic members: SF + NYC (v1, generator 1.2.1)
+# Synthetic members in New York and San Francisco
+
+The [data repository](https://github.com/eliza-research/thenetwork-data/tree/main/v1) has 500 complete person files. All images live beside the records in that repository. This application pins the [revision and import digests](revision.json).
+
+```bash
+pnpm run data:sync
+pnpm run data:sync --check --json
+node --import tsx scripts/synthetic/validate.ts
+node --import tsx scripts/synthetic/load.ts --engine --app ntwrk
+node --import tsx scripts/synthetic/load.ts --engine --app slop
+```
+
+The installer uses Git to fetch only the manifest and people at the pinned commit. For a local import, run `pnpm run data:sync --source /path/to/thenetwork-data/v1`. Both routes build the same simulator records. SHA-256 checks run before publication. Subsequent calls verify the cached files. No GitHub credentials are required.
+
+The default cache is `~/.cache/thenetwork/synthetic/<commit>/v1`. You can set `XDG_CACHE_HOME` to change the cache root. Move a damaged cache aside and repeat the install. For historical experiments, `--dir` or `THENETWORK_DATA_DIR` selects a trusted local folder containing already separated records. Leave both overrides unset for pinned runs.
+
+## One file per person
+
+Each `v1/people/<id>.json` holds the member, home location, ZIP code, facets, intents, presence, incoming and outgoing edges, dating registration, hidden truth, birth truth and relative image links. Use only the outgoing copy of each edge when rebuilding the graph. All 2,092 links remain in the corpus. Five future vouches take effect after the snapshot. The importer writes separate local streams for the harness. The engine cannot read the combined files through its snapshot loader.
+
+## What reaches matching
+
+The current snapshot retains the original 500 IDs, graph, travel records, intentions, clock and hidden outcomes. It contains 6,006 observations. We changed 565 of 590 offer tag arrays using the offer text. We kept 122 offers with no known tag. We added 412 trait statements and 368 answers about an existing interest. No interview evidence was added for 50 stated minors or the 38 adult sparse controls. Profile prose, birth details, images and hidden labels remain outside the engine.
+
+The optional Slop replay reads 119 separate fictional adult registrations from `dating.jsonl`. It keeps participation state and blocks. It creates a fresh dating intent and only the app-specific stated facts. It cannot show how a member will respond. The date profiles in the standard multi-week simulation still come from the app generator.
+
+Use the direct replay to audit the recorded snapshot. The multi-day simulator instead starts a new world, with new joins, conversation timing, intent lifetimes, invitations and replies. Its counts can differ from the direct replay even on day one.
+
+The installer omits the JPEGs, image metadata and offline birth truth from the projected records. A character’s art style can reveal their hidden age. Never use it as engine input. The snapshot loader reads public records only. Evaluation and the simulator can read hidden truth after the engine boundary.
+
+## Historical flat-file reference
+
+The following file table and measurements describe the [original archive](https://github.com/eliza-research/thenetwork-data/tree/6aa2923ef5b7877b600b252f87e1de1462a7137a/v1). The v1 reports describe earlier code. To compare against the original inputs with current code, pass `--dir /path/to/thenetwork-data/v1` to the Network replay.
+
 
 > **Disclaimer: every record here is SYNTHETIC.** These are invented people with invented names, made for development, demos, the simulator and the admin console. None of them is a real person, member or employee of a real company. Given names are common names drawn from many cultures. Surnames are invented by joining morphemes from unrelated traditions (for example "Hokuthorne" or "Vasalund"), so any resemblance to a real person is coincidental. Phone numbers use only the fictional `555-01xx` range, and emails use `example.com`. Workplaces are generic descriptions such as "a 45-person fintech company in Flatiron", never named employers. The PRD forbids profiles of non-members, so do not add real people or scrape real profiles into this directory.
 
 Every record has a top-level `"synthetic": true`, and so does `manifest.json`.
 
-## Files (`data/synthetic/v1/`)
+## Original files in the archived flat dataset
 
 | File | Records | What it holds |
 |---|---|---|
@@ -56,15 +89,15 @@ Every timestamp is relative to the snapshot time `now = 2026-10-12T17:00Z` (Mon 
   - **Roommates:** 7 pairs.
   - **Bridges:** cross-community friends, 61 SF<->NYC ties through travelers and bi-coastal coworkers, and 16 cross-city invites.
 
-## Regenerate
+## Generate a new baseline under `runs/synthetic-generated/v1`
 
 ```bash
 node --import tsx --env-file-if-exists=.env scripts/synthetic/generate.ts --dry-run        # list members whose text is cached vs needs the LLM; no API calls, writes nothing
 node --import tsx --env-file-if-exists=.env scripts/synthetic/generate.ts --max-fresh 60   # LLM-enriched via defaultLLM() (DEFAULT_LLM_PROVIDER/MODEL, default Surplus gpt-6-luna); refuses if >60 members need new text
 node --import tsx --env-file-if-exists=.env scripts/synthetic/generate.ts --no-llm         # template prose only, no API calls (~0.1 s)
 node --import tsx --env-file-if-exists=.env scripts/synthetic/generate.ts --concurrency 4 --fresh   # ignore the LLM cache (regenerates all 500)
-node --import tsx --env-file-if-exists=.env scripts/synthetic/validate.ts                  # writes v1/validation.json (or --out PATH), exit 1 on failure
-node --import tsx --env-file-if-exists=.env scripts/synthetic/load.ts --engine             # runs engine v1, writes v1/engine_v1_run.json
+node --import tsx --env-file-if-exists=.env scripts/synthetic/validate.ts                  # writes runs/synthetic-validation.json (or --out PATH), exit 1 on failure
+node --import tsx --env-file-if-exists=.env scripts/synthetic/load.ts --engine             # uses the pinned dataset and writes under runs/
 ```
 
 Everything except the LLM prose is a pure function of `SEED = 20261005` (`scripts/synthetic/common.ts`), the `packages/sim` generator and the taxonomy. The manifest records `simGeneratorSourceSha256`, so you can tell when the sim generator changed underneath the dataset. LLM outputs are cached per member under `runs/synthetic-cache/v1/` (gitignored). Each entry stores the model that wrote it and a hash of model plus prompt; an entry is reused whenever the member's prompt is unchanged, **whichever model wrote it**, so switching the default model does not regenerate existing text. A rerun with the cache in place reproduces the data files byte for byte, except for members without a valid entry (template fallbacks, or members whose prompt changed), which the rerun sends to the LLM. Without the cache you get the same structure with different prose.

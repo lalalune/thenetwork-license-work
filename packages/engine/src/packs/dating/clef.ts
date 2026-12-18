@@ -1,7 +1,7 @@
 import { cloudflareAiToken, devLoopbackUrl } from "@thenetwork/core";
 import { ratingMaxBytes, ratingMaxPhotos } from "../../../../core/src/generated/photoPolicy.ts";
 import { canRatePhotos, adultsOnly, BODY_TYPES, type AppearanceRater, type AppearanceScore, type BodyType, type PhotoRef, type RatingSubject } from "./appearance.ts";
-import { DEFAULT_CLEF_WEIGHTS, validateClefWeights, type ClefWeights } from "./clefWeights.ts";
+import { DEFAULT_CLEF_WEIGHTS, oneAdultVisible, validateClefWeights, type ClefWeights } from "./clefWeights.ts";
 
 export const CLEF_MODEL_IDS = { clef: "@cf/cloudflare/clef", "clef-flash": "@cf/cloudflare/clef-flash" } as const;
 export type ClefModel = keyof typeof CLEF_MODEL_IDS;
@@ -77,7 +77,20 @@ export function clefFeatureRow(questions: Record<string, ClefQuestion>, answers:
 }
 
 export function clefFeatures(answers: Record<string, ClefAnswer>): { x: Record<string, number>; confidence: number } {
-  return clefFeatureRow(CLEF_QUESTIONS, answers, id => id.startsWith("rate."));
+  const row = clefFeatureRow(CLEF_QUESTIONS, answers, id => id.startsWith("rate."));
+  if (!oneAdultVisible(answers["gate.one_adult"]?.noul, 0)) row.x["gate.one_adult"] = 0;
+  return row;
+}
+
+export function clefNumericAnswer(question: ClefQuestion, answer: ClefAnswer | undefined): boolean {
+  const probability = (v: unknown) => typeof v === "number" && v >= 0 && v <= 1;
+  if (!answer || (answer.confidence !== undefined && !probability(answer.confidence))) return false;
+  if (question.type === "noul") return probability(answer.noul);
+  if (question.type !== "score") return false;
+  if (answer.score !== undefined) return typeof answer.score === "number" && answer.score >= 0 && answer.score <= question.criteria.length - 1;
+  const p = answer.probabilities;
+  return Array.isArray(p) && p.length === question.criteria.length && p.every(probability)
+    && Math.abs(p.reduce((sum, v) => sum + v, 0) - 1) < 0.01;
 }
 
 export function applyHead(w: ClefWeights, x: Record<string, number>): { face: number; body: number; overall: number } {
@@ -202,6 +215,7 @@ export class WorkersAIClefRater implements AppearanceRater {
         const img = p.bytes ? { bytes: p.bytes } : (await this.o.loadPhoto?.(p)) ?? null;
         if (!img) continue;
         const r = await this.askWithRetry(img);
+        if (!["gate.one_adult", "rate.face", "rate.body", "rate.overall"].every(key => clefNumericAnswer(CLEF_QUESTIONS[key]!, r.answers[key]))) continue;
         results[idx] = { photoId: p.id, ...clefFeatures(r.answers) };
       }
     };
@@ -212,7 +226,7 @@ export class WorkersAIClefRater implements AppearanceRater {
 
   async rate(subject: RatingSubject, photos: readonly PhotoRef[]): Promise<AppearanceScore | null> {
     if (!canRatePhotos(subject) || !photos.length) return null;
-    const rows = (await this.features(subject, photos)).filter(r => (r.x["gate.one_adult"] ?? 0) >= this.w.gate.oneAdult);
+    const rows = (await this.features(subject, photos)).filter(r => oneAdultVisible(r.x["gate.one_adult"], this.w.gate.oneAdult));
     if (!rows.length) return null;
     const per = rows.map(r => ({ z: applyHead(this.w, r.x), g: r.x["gate.one_adult"]!, faceVis: r.x["gate.face_visible"] ?? 0.5, c: r.confidence }));
     const wsum = per.reduce((s, p) => s + p.g, 0);

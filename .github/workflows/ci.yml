@@ -383,6 +383,9 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
         timeout-minutes: 5
+      - name: Verify the pinned synthetic corpus
+        run: pnpm run data:sync
+        timeout-minutes: 5
       - name: Prepare pinned Eliza v4 checkout
         uses: ./.github/actions/setup-eliza
         timeout-minutes: 15
@@ -489,6 +492,9 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
         timeout-minutes: 5
+      - name: Verify the pinned synthetic corpus
+        run: pnpm run data:sync
+        timeout-minutes: 5
       - name: Prepare pinned Eliza v4 checkout
         uses: ./.github/actions/setup-eliza
         timeout-minutes: 15
@@ -555,6 +561,9 @@ jobs:
       - uses: ./.github/actions/setup-pnpm-cache
       - name: Install
         run: pnpm install --frozen-lockfile
+        timeout-minutes: 5
+      - name: Verify the pinned synthetic corpus
+        run: pnpm run data:sync
         timeout-minutes: 5
       - name: Network simulation (parallelized across 4 cores)
         shell: bash

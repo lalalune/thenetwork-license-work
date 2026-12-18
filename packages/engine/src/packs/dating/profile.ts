@@ -15,6 +15,8 @@ export type Goal = "casual" | "long_term" | "unsure";
 export type Scope = { mode: "city" } | { mode: "radius"; miles: number } | { mode: "multi"; markets: City[] };
 export const SLOTS = ["mon_eve", "tue_eve", "wed_eve", "thu_eve", "fri_eve", "sat_day", "sat_eve", "sun_day", "sun_eve"] as const;
 export type Slot = (typeof SLOTS)[number];
+export const TASTE_DIMS = ["adventurous", "intellectual", "artsy", "ambitious", "homebody"] as const;
+export const TYPE_SIGNAL = 0.3;
 
 const NEVER_USED = /^(race|ethnicity|skin|nationality|immigration|hiv|sti|health|income)\b|:(race|ethnicity)\b/i;
 
@@ -84,6 +86,34 @@ export interface SlopProfile {
 }
 
 export type DatingProfile = SlopProfile;
+
+export function datingTraits(fields: readonly string[]): number[] | undefined {
+  if (fields.length < TASTE_DIMS.length) return;
+  const values = new Map<string, number>();
+  for (const field of fields) {
+    const match = /^([a-z]+)=([+-]?(?:\d+(?:\.\d+)?|\.\d+))$/.exec(field);
+    if (!match) return;
+    const name = match[1]!, value = Number(match[2]);
+    if (!Number.isFinite(value) || (values.has(name) && values.get(name) !== value)) return;
+    values.set(name, value);
+  }
+  if (values.size !== TASTE_DIMS.length || !TASTE_DIMS.every(name => values.has(name))) return;
+  return TASTE_DIMS.map(name => values.get(name)!);
+}
+
+export function datingInterests(facets: readonly Facet[]): Pick<SlopProfile, "interests" | "shareableInterests" | "interestFacet"> {
+  const interests = new Set<string>(), interestFacet = new Map<string, string>();
+  for (const f of facets) {
+    if (f.kind !== "interest" || f.sensitive || (f.scope !== "matchable" && f.scope !== "shareable")) continue;
+    for (const raw of f.tags) {
+      const tag = raw.trim();
+      if (!tag || NEVER_USED.test(tag) || /[:=]/.test(tag)) continue;
+      interests.add(tag);
+      if (f.scope === "shareable") interestFacet.set(tag, f.id);
+    }
+  }
+  return { interests: [...interests].sort(), shareableInterests: [...interestFacet.keys()].sort(), interestFacet };
+}
 
 type ProfileCache = { defaultProfiles?: Map<MemberId, SlopProfile>; byResolver: WeakMap<MemberIdResolver, Map<MemberId, SlopProfile>> };
 const cache = new WeakMap<EngineInput, ProfileCache>();
@@ -191,9 +221,11 @@ function buildProfiles(input: EngineInput, C: (id: MemberId) => MemberId): Map<M
     const fs = (facetsBy.get(m.id) ?? []).slice().sort((a, b) => (a.id < b.id ? -1 : 1));
     const appearanceFacets: Facet[] = [];
     const cleanTags: string[] = [];
-    let verifyPass = false, verifyFail = false, reviewConfirmed = false, reviewCleared = false;
+    let verifyPass = false, verifyFail = false, reviewConfirmed = false;
+    let clearedAt = -Infinity, concernAt = -Infinity;
     for (const f of fs) {
       let hasApp = false;
+      const observed = f.observedAt ?? f.validFrom;
       for (const t of f.tags) {
         if (t.startsWith(APPEARANCE_PREFIX)) hasApp = true;
         if (NEVER_USED.test(t)) continue;
@@ -201,12 +233,13 @@ function buildProfiles(input: EngineInput, C: (id: MemberId) => MemberId): Map<M
         if (t === "verify:age:pass") verifyPass = true;
         else if (t === "verify:age:fail") verifyFail = true;
         else if (t === "review:confirmed") reviewConfirmed = true;
-        else if (t === "review:cleared") reviewCleared = true;
+        else if (t === "review:cleared" && observed !== undefined) clearedAt = Math.max(clearedAt, observed);
+        if (t.startsWith("safety:") || (t.startsWith("verify:") && t.endsWith(":fail"))) concernAt = Math.max(concernAt, observed ?? Infinity);
       }
       if (hasApp) appearanceFacets.push(f);
     }
-    const ageVerified = verifyPass ? true : verifyFail ? false : undefined;
-    const appearance = canRatePhotos({ age: m.age, ageVerified: verifyFail ? false : undefined })
+    const ageVerified = verifyFail ? false : verifyPass ? true : undefined;
+    const appearance = canRatePhotos({ age: m.age, ageVerified })
       ? parseAppearance(appearanceFacets.flatMap(f => f.tags)) : undefined;
     const appearanceSources = new Map<string, string>();
     if (appearance) for (const facet of appearanceFacets) for (const tag of facet.tags) {
@@ -231,12 +264,7 @@ function buildProfiles(input: EngineInput, C: (id: MemberId) => MemberId): Map<M
       : sc.startsWith("multi:") ? { mode: "multi", markets: sc.slice(6).split(",").filter(Boolean) as City[] } : undefined;
     const mm = oneDomain("max_miles:");
     const ri = oneDomain("religion_importance:");
-    const num = (t: string) => Number(t.slice(t.indexOf("=") + 1));
-    const wants = hasDomain("wants:"), self = hasDomain("self:");
     const freeSet = new Set(hasDomain("free:"));
-    const interestFacets = fs.filter(f => f.kind === "interest" && f.tags[0] && f.tags[0].trim().length > 0 && !NEVER_USED.test(f.tags[0]));
-    const interestFacet = new Map<string, string>();
-    for (const f of interestFacets) if (f.scope === "shareable") interestFacet.set(f.tags[0]!, f.id);
     const visiting = [...(visitsByMember.get(m.id) ?? [])].filter(city => city !== m.homeCity).sort();
     const trans = one("romance:trans:"), openTrans = one("romance:open_trans:"), isRaw = one("romance:is:");
     const datingFacts: DatingFacts = {
@@ -288,21 +316,20 @@ function buildProfiles(input: EngineInput, C: (id: MemberId) => MemberId): Map<M
       },
       dealbreakers,
       redLines: { strictSober, nonDrinker, lowWalking, lowNoise, daytimeOnly },
-      interests: [...new Set(interestFacets.map(f => f.tags[0]!))].sort(),
-      shareableInterests: [...new Set(interestFacets.filter(f => f.scope === "shareable").map(f => f.tags[0]!))].sort(),
+      ...datingInterests(fs),
       activities: [...new Set(hasDomain("activity:"))].sort(),
       free: SLOTS.filter(s => freeSet.has(s)),
-      wants: wants.length === 5 ? wants.map(num) : undefined,
+      wants: datingTraits(hasDomain("wants:")),
       wantsBody: [...new Set(hasDomain("wants_body:"))].sort(),
-      self: self.length === 5 ? self.map(num) : undefined,
+      self: datingTraits(hasDomain("self:")),
       identity: oneDomain("identity:"), orientation: oneDomain("orientation:"),
       safety: [...new Set(has("safety:"))].sort(),
       verification: [...new Set(has("verify:"))].sort(),
       ageVerified,
       appearance, appearanceEvidenceIds: [...new Set(appearanceSources.values())],
-      visiting, interestFacet, silentAsks: silent.get(m.id) ?? [], openAsks: open.get(m.id) ?? [], askCounts: counts.get(m.id) ?? {},
+      visiting, silentAsks: silent.get(m.id) ?? [], openAsks: open.get(m.id) ?? [], askCounts: counts.get(m.id) ?? {},
       ...(projectedByMember.has(m.id) ? { structuredTags: projectedByMember.get(m.id), tagIdf: dateTagIdf } : {}),
-      review: reviewConfirmed ? "confirmed" : reviewCleared ? "cleared" : undefined,
+      review: reviewConfirmed ? "confirmed" : clearedAt > concernAt ? "cleared" : undefined,
       history: hist.get(m.id) ?? emptyHistory(),
     });
   }

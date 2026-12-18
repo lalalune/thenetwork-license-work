@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
-// The network block: the consent-first ConsentNetwork in the simulated NYC world (data/synthetic/v1),
+// The network block: the consent-first ConsentNetwork in the simulated NYC world (pinned synthetic dataset),
 // with the simulated reviewer. Pinned: invariants on seed 3 over 10 days; consent vs push on seeds 1-3
 // over 21 days; every NYC scenario; every sim/scenarios/*.json at pass^3 against the push stub; the
 // attention and plans invariants on the consent arms; and the shared conformance rules for networkPack.

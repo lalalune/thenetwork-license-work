@@ -1294,7 +1294,7 @@ type SendHook =
   | { t: "no_show_ping"; oppId: string; key: string }
   | { t: "arrival_relay"; oppId: string; venueId: string; scheduleRevision?: number }
   | ({ t: "group_late" } & LateArrivalDelivery)
-  | { t: "growth"; kind: string } | { t: "reengage" } | { t: "ask"; reason: AskRecord["reason"]; also?: string[]; follow?: boolean; engineQuestion?: true; queuedAt?: number; inboundCount?: number } | { t: "checkin" }
+  | { t: "growth"; kind: string } | { t: "reengage" } | { t: "ask"; reason: AskRecord["reason"]; also?: string[]; follow?: boolean; engineQuestion?: true; queuedAt?: number; inboundCount?: number; request?: Pick<Intent, "id" | "createdAt"> } | { t: "checkin" }
   | { t: "plan_probe"; oppId: string; id: MemberId; options?: TimeOption[] } | { t: "crew_offer"; crewId: string } | { t: "crew_formed"; crewId: string }
   | { t: "invite_notice"; notice: InviteJoinNotice }
   | { t: "standing_renewal"; key: string; deadline: number }
@@ -9965,7 +9965,7 @@ export class ConsentNetwork implements NetworkUnderTest {
       }
     } else this.matchingJudgeCaches = undefined;
     const deps: EngineDeps = { llm, pack, ...this.matchingJudgeCaches?.caches };
-    if (pack?.selection.extraAsks) {
+    if ((pack ?? networkPack).selection.extraAsks) {
       const singleQuestionRecipients = input.standingIntentSearch ? [] : input.members.flatMap(({ id }) => {
         const member = this.members.get(id);
         return member && this.canSendEngineQuestion(member, now) ? [id] : [];
@@ -10005,7 +10005,7 @@ export class ConsentNetwork implements NetworkUnderTest {
     }
     this.currentRunId = undefined;
     if (!input.standingIntentSearch) {
-      this.sendAsks(asks ?? [], now);
+      this.sendAsks(asks ?? [], now, input.intents);
       this.sendEmptyIntentNotices(input.intents, runLog.emptyStates, now);
     }
     return started;
@@ -10061,7 +10061,15 @@ export class ConsentNetwork implements NetworkUnderTest {
 
   private canSendEngineQuestion(m: MemberState, now: number): boolean {
     return this.engineQuestionEligible(m) && !m.awaiting && now - this.lastAsk(m.id) >= ASK_EVERY_DAYS * DAY
-      && !this.deferred.some(d => d.memberId === m.id && d.o.hook?.t === "ask" && d.o.hook.engineQuestion);
+      && !this.deferred.some(d => d.memberId === m.id && ((d.o.hook?.t === "ask" && d.o.hook.engineQuestion)
+        || (this.app.id === "ntwrk" && d.o.hook?.t === "empty_intent")));
+  }
+
+  private clarificationCurrent(member: MemberState, request: Pick<Intent, "id" | "createdAt">, now: number): boolean {
+    const current = this.ownStandingIntents(member.id, now).find(({ intent }) => intent.id === request.id)?.intent;
+    return !!current && (current.app ?? "ntwrk") === "ntwrk" && current.createdAt === request.createdAt && standingIntentLive(current, now)
+      && this.allowedCategories.has(current.category) && !!this.record(member.id)?.prefs.categoriesOptIn.includes(current.category)
+      && !this.openOpps().some(o => activeOpportunityParticipant(o, member.id));
   }
 
   /**
@@ -10071,18 +10079,24 @@ export class ConsentNetwork implements NetworkUnderTest {
    * the unanswered and one-question rules and passes the leak guard (send()) (judge-evals-M2).
    * Never to members aged 13-17, members still onboarding, or anyone we are waiting on for another answer.
    */
-  private sendAsks(asks: EngineAsk[], now: number) {
+  private sendAsks(asks: EngineAsk[], now: number, intents: readonly Intent[] = []) {
     const hooks = this.opts.hooks;
     const done = new Set<MemberId>();
     for (const a of asks) {
       const m = this.members.get(a.memberId);
       if (!m || done.has(m.id) || !this.canSendEngineQuestion(m, now)) continue;
+      let request: Pick<Intent, "id" | "createdAt"> | undefined;
+      if (this.app.id === "ntwrk" && a.intentId) {
+        const intent = intents.find(it => it.id === a.intentId && it.memberId === m.id);
+        if (!intent || !this.clarificationCurrent(m, intent, now)) continue;
+        request = { id: intent.id, createdAt: intent.createdAt };
+      }
       done.add(m.id);
       // An app with an onboarding loop asks its own next question (one at a time); the engine's text when the loop has none left.
       const nx = hooks?.onboarding?.next(m.onboarding, { age: this.ageOf(m) });
       const reason = nx?.reason ?? a.reason;
       this.send(m, nx?.text ?? a.question, { type: "question", proactive: false, ask: { id: a.id, reason } }, "interview", {
-        hook: { t: "ask", reason, engineQuestion: true, queuedAt: now, inboundCount: m.msgsIn },
+        hook: { t: "ask", reason, engineQuestion: true, queuedAt: now, inboundCount: m.msgsIn, ...(request ? { request } : {}) },
       });
     }
   }
@@ -10091,7 +10105,8 @@ export class ConsentNetwork implements NetworkUnderTest {
   private sendEmptyIntentNotices(intents: Intent[], results: MatchingRunLog["emptyStates"], now: number) {
     if (!results.length) return;
     const byId = new Map(intents.map(i => [i.id, i]));
-    const handled = new Set(this.deferred.filter(item => item.o.hook?.t === "empty_intent").map(item => item.memberId));
+    const handled = new Set(this.deferred.filter(item => item.o.hook?.t === "empty_intent"
+      || (item.o.hook?.t === "ask" && item.o.hook.request)).map(item => item.memberId));
     const searchDay = localDateParts(now, this.cityTz()).day;
     for (const result of results) {
       if (handled.has(result.memberId) || !emptyIntentFollowupReasonAllowed(result.reason.split(":")[0]!)) continue;
@@ -11655,7 +11670,8 @@ export class ConsentNetwork implements NetworkUnderTest {
         // `follow`: the next onboarding question in a conversation the member is having now (not on the ask interval).
         valid: () => h.engineQuestion
           ? queuedEngineQuestionAllowed(!m.awaiting && (h.inboundCount === undefined || m.msgsIn === h.inboundCount),
-            this.engineQuestionEligible(m), h.queuedAt ?? now(), now()) && now() - this.lastAsk(m.id) >= ASK_EVERY_DAYS * DAY
+            this.engineQuestionEligible(m) && (!h.request || this.clarificationCurrent(m, h.request, now())), h.queuedAt ?? now(), now())
+            && now() - this.lastAsk(m.id) >= ASK_EVERY_DAYS * DAY
           : !m.minor && !m.awaiting && (!!h.follow || now() - this.lastAsk(m.id) >= ASK_EVERY_DAYS * DAY),
         onSent: deliveryId => {
           const rec: AskRecord = { memberId: m.id, at: now(), reason: h.reason };

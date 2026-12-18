@@ -60,7 +60,12 @@ export const DEFAULT_CLEF_WEIGHTS: ClefWeights = {
   confidence: { scale: 1, singlePhotoSpread: 0.6 },
 };
 
+export function oneAdultVisible(value: unknown, minimum: number): boolean {
+  return typeof value === "number" && value > 0 && value <= 1 && value >= minimum;
+}
+
 export function validateClefWeights(w: ClefWeights): ClefWeights {
+  if (!oneAdultVisible(w.gate?.oneAdult, 0)) throw new Error("clef weights: bad one-adult gate");
   for (const d of ["face", "body", "overall"] as const) {
     const h = w.heads?.[d], c = w.calibration?.[d];
     if (!h || typeof h.b !== "number" || !h.w || Object.values(h.w).some(x => !Number.isFinite(x))) throw new Error(`clef weights: bad head ${d}`);

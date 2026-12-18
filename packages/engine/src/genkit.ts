@@ -74,7 +74,8 @@ function groundingFacets(w: World, a: MatchProfile, others: readonly MatchProfil
     hit(own.seeks, theirs.offers); hit(own.offers, theirs.seeks); hit(own.interests, theirs.interests);
   }
   if (hits.size === 0) return [];
-  return (w.get(a.memberId)?.match ?? []).filter(f => f.tags.some(tag => hits.has(normalTag(tag))))
+  const facets = vectors.evidenceFacets?.(w, entityOf(a)) ?? w.get(a.memberId)?.match ?? [];
+  return facets.filter(f => f.tags.some(tag => hits.has(normalTag(tag))))
     .sort((x, y) => Number(y.scope === "shareable") - Number(x.scope === "shareable") || compareText(x.id, y.id))
     .slice(0, GROUNDING_FACETS).map(f => f.id);
 }

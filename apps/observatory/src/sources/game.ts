@@ -211,12 +211,14 @@ export class GameSource implements DataSource {
   async init() {
     const o = this.opts;
     const synthetic = o.personas <= 0;
+    let datasetVersion = "v1";
     let personas: Persona[];
     let edges: EdgeRecord[] = [];
     this.personas.clear(); this.profiles.clear(); this.communities.clear();
     if (synthetic) {
       personas = (await loadPersonas(o.dataDir)).filter(p => o.city === "all" || p.homeCity === o.city);
       const manifest = await fileAt(`${o.dataDir}/manifest.json`).json();
+      datasetVersion = manifest.datasetVersion ?? datasetVersion;
       this.start = manifest.snapshotNow;
       for (const m of await readJsonl<MemberRecord>(`${o.dataDir}/members.jsonl`)) {
         const p = m.profile as Record<string, any>;
@@ -257,8 +259,8 @@ export class GameSource implements DataSource {
     const clock: ClockInfo = { now: this.start, start: this.start, end: this.start + o.days * DAY, day: 1, playing: false, speed: SPEEDS.sixHours, waitingForPlayer: false };
     this.store = new Store({
       mode: "game", app: this.app,
-      label: `SIMULATION · ${appTag}seed ${o.seed}${o.timeAware ? " · time-aware" : ""} · ${synthetic ? `synthetic v1 (${personas.length} ${cityTag})` : `${o.personas} generated personas (${cityTag})`} · ${o.network === "consent" ? "consent-first Network" : "stub Network"}${o.scenario ? ` · level: ${o.scenario}` : ""}${minAge > MIN_MEMBER_AGE ? ` · join ${minAge}+` : ""}`,
-      dataset: synthetic ? "synthetic-v1" : `generated-${o.personas}`,
+      label: `SIMULATION · ${appTag}seed ${o.seed}${o.timeAware ? " · time-aware" : ""} · ${synthetic ? `synthetic ${datasetVersion} (${personas.length} ${cityTag})` : `${o.personas} generated personas (${cityTag})`} · ${o.network === "consent" ? "consent-first Network" : "stub Network"}${o.scenario ? ` · level: ${o.scenario}` : ""}${minAge > MIN_MEMBER_AGE ? ` · join ${minAge}+` : ""}`,
+      dataset: synthetic ? `synthetic-${datasetVersion}` : `generated-${o.personas}`,
       capabilities: { canStep: true, canIntervene: true, hiddenTruth: true, readOnly: false },
     }, clock);
     for (const p of personas) {

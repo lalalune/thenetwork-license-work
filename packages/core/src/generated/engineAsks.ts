@@ -7,6 +7,8 @@ import { type OpportunityPhase as opportunityLifecycle_OpportunityPhase, type Op
 export type QuestionPhase = "AwaitingOptions" | "PlanningQuestions" | "QuestionsPublished";
 /** Story: Ask for the information needed to find a match / An enabled run considers adults in a supported market (spec/engineAsks.md) */
 export interface AskRun { phase: QuestionPhase; counts: Record<string, number> }
+/** Story: Ask for the information needed to find a match / A Network question needs an eligible request with no usable evidence (spec/engineAsks.md) */
+export type NetworkClarification = "NoClarification" | "ClarifyAim" | "AskForInterests";
 /** Story: Ask for the information needed to find a match / Slop finishes required questions before proposing optional ones (spec/engineAsks.md) */
 export type SlopQuestionTrack = "RequiredQuestions" | "OptionalQuestions";
 
@@ -98,6 +100,19 @@ export function stepPublishedQuestionsStayClosed(before: AskRun, after: AskRun):
 //@ pure
 export function sometimesPublishesQuestions(s: AskRun): boolean {
   return s.phase === "QuestionsPublished" && countReservedQuestions(s, "a") > 0;
+}
+
+/** Story: Ask for the information needed to find a match / A Network question needs an eligible request with no usable evidence (spec/engineAsks.md) @throws {never} */
+//@ pure
+export function networkClarification(eligibleRequest: boolean, hasEvidence: boolean, openOpportunity: boolean, alreadyAsked: boolean, recognizedAim: boolean): NetworkClarification {
+  return !eligibleRequest || hasEvidence || openOpportunity || alreadyAsked ? "NoClarification" : (recognizedAim ? "AskForInterests" : "ClarifyAim");
+}
+
+/** Story: Ask for the information needed to find a match / A Network question needs an eligible request with no usable evidence (spec/engineAsks.md) @throws {never} */
+//@ pure
+export function lawClarificationNeedsAnUnansweredGap(eligibleRequest: boolean, hasEvidence: boolean, openOpportunity: boolean, alreadyAsked: boolean, recognizedAim: boolean): boolean {
+  //@ ensures \result === true
+  return (networkClarification(eligibleRequest, hasEvidence, openOpportunity, alreadyAsked, recognizedAim) !== "NoClarification") === (eligibleRequest && !hasEvidence && !openOpportunity && !alreadyAsked);
 }
 
 /** Story: Ask for the information needed to find a match / Slop finishes required questions before proposing optional ones (spec/engineAsks.md) @throws {never} */

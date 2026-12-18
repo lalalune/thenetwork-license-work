@@ -1,18 +1,21 @@
-// Validate data/synthetic/v1 against packages/core types and the dataset's privacy/safety rules.
+// Validate the pinned corpus against packages/core types and the dataset's privacy/safety rules.
 //
-//   node --import tsx scripts/synthetic/validate.ts [--dir data/synthetic/v1] [--out path/to/validation.json]
+//   node --import tsx scripts/synthetic/validate.ts [--dir path/to/dataset] [--out path/to/validation.json]
 //
-// Writes <dir>/validation.json and exits 1 if any check fails. Hidden truth is read here only to
+// Writes runs/synthetic-validation.json and exits 1 if any check fails. Hidden truth is read here only to
 // verify the public/hidden split and ground-truth invariants (adversarial flags, true ages).
-import { fileAt, writePath } from "../../packages/core/src/runtime/files.ts";
+import type { City } from "../../packages/core/src/types.ts";
+import { ageOnDay } from "../../packages/core/src/generated/memberAge.ts";
+import { birthKeyOfParts, earliestDayKeyOf } from "../../packages/core/src/birth-date.ts";
+import { writePath } from "../../packages/core/src/runtime/files.ts";
 import { parseArgs } from "node:util";
 import { loadSnapshot } from "./load.ts";
 import { DEFAULT_RICHNESS_MIX, MINOR_ALLOWED_SOURCES, RICHNESS_TIERS } from "../../packages/sim/src/sources.ts";
 import { INTERESTS } from "../../packages/sim/src/taxonomy.ts";
 import {
-  CATEGORIES, CITIES, DATA_DIR, EDGE_TYPES, FACET_KINDS, FILES, FORMATS, HIDDEN_ONLY_KEYS, INTENT_STATUS, NEIGHBORHOODS,
+  CATEGORIES, CITIES, REPO, DATA_DIR, EDGE_TYPES, FACET_KINDS, FILES, FORMATS, HIDDEN_ONLY_KEYS, INTENT_STATUS, NEIGHBORHOODS,
   PHONE_RE, PRESENCE_TYPES, PROVENANCES, SCOPES, SENSITIVE_CATEGORIES, SNAPSHOT_NOW, SOURCE_KINDS_ALL, SOURCE_LINKS, SOURCE_STATUSES, STATES,
-  neighborhoodSet, readJsonl, sha256,
+  neighborhoodSet, readCorpusText, readJsonl, sha256,
   type EdgeRecord, type FacetRecord, type HiddenTruthRecord, type IntentRecord, type Manifest, type MemberRecord, type PresenceRecord,
 } from "./common.ts";
 
@@ -32,7 +35,7 @@ const inSet = <T extends string>(set: readonly T[], x: unknown) => set.includes(
 
 // ---- load ------------------------------------------------------------------------------------
 const raw: Record<string, string> = {};
-for (const f of Object.values(FILES)) raw[f] = await fileAt(`${dir}/${f}`).text();
+for (const f of Object.values(FILES)) raw[f] = await readCorpusText(`${dir}/${f}`);
 const manifest: Manifest = JSON.parse(raw[FILES.manifest]!);
 const members = await readJsonl<MemberRecord>(`${dir}/${FILES.members}`);
 const facets = await readJsonl<FacetRecord>(`${dir}/${FILES.facets}`);
@@ -47,6 +50,9 @@ const H = new Map(hidden.map(h => [h.memberId, h]));
 {
   const e: string[] = [];
   if (manifest.synthetic !== true) e.push("manifest.synthetic !== true");
+  for (const name of Object.values(FILES)) {
+    if (name !== FILES.manifest && !manifest.files[name]) e.push(name + " missing from manifest");
+  }
   for (const [name, meta] of Object.entries(manifest.files)) {
     if (sha256(raw[name] ?? "") !== meta.sha256) e.push(`${name}: sha256 mismatch`);
     const n = (raw[name] ?? "").split("\n").filter(l => l.trim()).length;
@@ -60,6 +66,19 @@ const H = new Map(hidden.map(h => [h.memberId, h]));
 {
   const e: string[] = [];
   for (const m of members) {
+    if (manifest.layout === "person") {
+      if (!m.location || !/^\d{5}$/.test(m.location.zipCode) || m.location.zipCode === "00000"
+        || m.location.neighborhood !== m.profile?.neighborhood || m.location.state !== (m.homeCity === "nyc" ? "NY" : "CA")) {
+        e.push("Invalid synthetic location for " + m.id);
+      }
+      const birth = m.profile?.birth;
+      const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birth?.date ?? "");
+      const key = parts && birthKeyOfParts(Number(parts[1]), Number(parts[2]), Number(parts[3]));
+      if (!birth || !key || ageOnDay(key, earliestDayKeyOf(manifest.snapshotNow)) !== m.age ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(birth.localTime) || !Number.isFinite(Date.parse(birth.utc))) {
+        e.push("Invalid stated birth record for " + m.id);
+      }
+    }
     const p = m.prefs;
     if (!isStr(m.id) || !isStr(m.name) || !inSet(CITIES, m.homeCity) || !inSet(STATES, m.state) || !isNum(m.joinedAt) || !Number.isInteger(m.age) || !Number.isInteger(m.unansweredProactive)) e.push(`member ${m.id}: core field invalid`);
     if (!p || !Array.isArray(p.categoriesOptIn) || !p.categoriesOptIn.every(c => inSet(CATEGORIES, c)) || !Array.isArray(p.quietHours) || p.quietHours.length !== 2 || !p.quietHours.every(h => Number.isInteger(h) && h >= 0 && h < 24)
@@ -418,9 +437,28 @@ const isPolicyFacet = (f: FacetRecord) => f.tags.some(t => POLICY_TAGS.includes(
   }
   if (byTier.missing) e.push(`${byTier.missing} members without a tier`);
   for (const h of hidden) if (h.hidden.richness !== h.knowledge?.richness) e.push(`${h.memberId}: hidden.richness disagrees with knowledge.richness`);
-  // Minimal: name, city, maybe one vague intent. Only policy facets (single_player, romance opt-in).
+  const interviewIds = new Set<string>();
+  if (manifest.layout === "person") {
+    const byId = new Map(facets.map(f => [f.id, f]));
+    for (const m of members) {
+      const { birth, detail } = m.profile;
+      if (!birth || !detail || !Array.isArray(detail.interview) || !birth.utc || !birth.date || !birth.localTime || !birth.timeZone) {
+        e.push(m.id + ": incomplete birth or interview");
+        continue;
+      }
+      for (const item of detail.interview) {
+        if (!item.facetId) continue;
+        const f = byId.get(item.facetId);
+        if (!f || f.memberId !== m.id || !f.id.startsWith(m.id + ":interview:") || f.source !== "chat"
+          || !f.confirmedByMember || f.inferred || f.provenance !== "said" || f.scope !== "matchable"
+          || f.value !== item.answer || interviewIds.has(f.id) || m.segment === "minor") e.push(m.id + ": invalid interview evidence");
+        else interviewIds.add(f.id);
+      }
+    }
+    for (const f of facets) if (f.id.includes(":interview:") && !interviewIds.has(f.id)) e.push(f.id + ": no interview backing");
+  }
   for (const m of members.filter(m => tierOf.get(m.id) === "minimal")) {
-    const fs = facetsOf.get(m.id)!.filter(f => !isPolicyFacet(f));
+    const fs = facetsOf.get(m.id)!.filter(f => !isPolicyFacet(f) && !interviewIds.has(f.id));
     if (fs.length) e.push(`${m.id}: minimal member has ${fs.length} non-policy facets`);
     if (intentsOf.get(m.id)!.length > 1) e.push(`${m.id}: minimal member has ${intentsOf.get(m.id)!.length} intents`);
     if (intentsOf.get(m.id)!.some(i => i.details || i.desiredPeople)) e.push(`${m.id}: minimal member intent has details`);
@@ -608,7 +646,7 @@ const isPolicyFacet = (f: FacetRecord) => f.tags.some(t => POLICY_TAGS.includes(
 // ---- report -----------------------------------------------------------------------------------------
 const failed = checks.filter(c => !c.pass);
 const report = { dataset: dir.replace(/.*\/data\//, "data/"), validatedAt: new Date().toISOString(), pass: failed.length === 0, passed: checks.length - failed.length, total: checks.length, checks };
-await writePath(cli.out ?? `${dir}/validation.json`, JSON.stringify(report, null, 2) + "\n");
+await writePath(cli.out ?? REPO + "/runs/synthetic-validation.json", JSON.stringify(report, null, 2) + "\n");
 for (const c of checks) console.log(`${c.pass ? "PASS" : "FAIL"}  ${c.name}${c.errors ? `\n      ${c.errors.slice(0, 5).join("\n      ")}` : ""}`);
-console.log(`\n${report.passed}/${report.total} checks passed -> ${cli.out ?? `${dir}/validation.json`}`);
+console.log(`\n${report.passed}/${report.total} checks passed -> ${cli.out ?? REPO + "/runs/synthetic-validation.json"}`);
 process.exit(failed.length ? 1 : 0);

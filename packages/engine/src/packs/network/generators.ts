@@ -25,7 +25,7 @@ import { compareText, laneCategory, type MatchProfile } from "../../match/profil
 import type { Anchor, Candidate, Format, NetworkEvent, Role } from "../../types.ts";
 import { intentText, pairKey, type World } from "../../world.ts";
 import { CATEGORY_LABEL } from "./copy.ts";
-import { intentWant, MATCH_LANES, memberTags, networkCofounderIntentOf, pairPassesVectorGuard, wantHas } from "./vectors.ts";
+import { intentWant, laneFacets, MATCH_LANES, memberTags, networkCofounderIntentOf, pairPassesVectorGuard, wantHas } from "./vectors.ts";
 
 function roleOf(p: MatchProfile): Role {
   switch (p.side) {
@@ -40,9 +40,13 @@ function roleOf(p: MatchProfile): Role {
 const eventLane = (category: Category): MatchLane => (category === "professional" ? "Intro" : "Friend");
 
 /** The first shareable offer of a member that covers one of `seeks` (for labels and evidence). */
-function coveringOffer(w: World, memberId: MemberId, seeks: readonly string[]): Facet | undefined {
-  return w.get(memberId)?.share.find(f => (f.kind === "skill" || f.kind === "offer" || f.kind === "resource")
-    && f.tags.some(t => seeks.includes(t.trim().toLowerCase())));
+function coveringOffer(w: World, profile: MatchProfile, seeks: readonly string[]): Facet | undefined {
+  for (const f of laneFacets(w, profile)) {
+    if (f.scope !== "shareable" || (f.kind !== "skill" && f.kind !== "offer" && f.kind !== "resource")) continue;
+    const hit = f.tags.find(t => seeks.includes(t.trim().toLowerCase()));
+    if (hit) return { ...f, tags: [hit] };
+  }
+  return undefined;
 }
 
 const coverage = (seeks: readonly string[], offers: ReadonlySet<string>): number => seeks.filter(t => offers.has(t)).length;
@@ -115,7 +119,7 @@ function anchoredPairs(ctx: GenCtx): AnchoredRun {
         pairs.push({ profile, partner, value, intent: signed, cofounderIntents: { [profile.memberId]: signed.id, [partner.memberId]: peer.id } });
         continue;
       }
-      const offers = memberTags(w, partner.memberId).offers;
+      const offers = memberTags(w, partner).offers;
       const covered = (i: Intent) => coverage(intentWant(w, i).seeks, offers);
       const intent = intents.reduce((best, i) => (covered(i) > covered(best) ? i : best));
       if (!pairPassesVectorGuard(w, profile.memberId, partner.memberId, intent)) continue;
@@ -123,7 +127,7 @@ function anchoredPairs(ctx: GenCtx): AnchoredRun {
       if (used >= w.cfg.maxPerIntent) continue;
       perIntent.set(intent.id, used + 1);
       paired.add(key);
-      pairs.push({ profile, partner, value, intent, offer: coveringOffer(w, partner.memberId, intentWant(w, intent).seeks) });
+      pairs.push({ profile, partner, value, intent, offer: coveringOffer(w, partner, intentWant(w, intent).seeks) });
     }
   }
   const unmatched = w.ids.flatMap(id => (w.get(id)?.intents ?? [])
@@ -173,8 +177,10 @@ export function eventAnchor(ctx: GenCtx): Candidate[] {
     const tags = ev.tags.map(t => t.toLowerCase());
     const pool = eventMembers(ctx, ev, "attendee", timeSensitive).flatMap(id => {
       const profile = w.match.profilesOf(id).find(p => p.lane === lane && p.market === ev.city);
-      const mi = w.get(id);
-      return profile && mi && w.location(id, ev.start, ev.end).has(ev.city) ? [{ profile, hits: tags.filter(t => mi.tags.has(t)).length }] : [];
+      if (!profile || !w.location(id, ev.start, ev.end).has(ev.city)) return [];
+      const permitted = new Set(laneFacets(w, profile).flatMap(f => f.tags.map(t => t.toLowerCase())));
+      const hits = tags.filter(t => permitted.has(t)).length;
+      return hits ? [{ profile, hits }] : [];
     }).sort((x, y) => y.hits - x.hits || compareText(x.profile.id, y.profile.id)).slice(0, EVENT_POOL).map(x => x.profile);
     const pairs: { a: MatchProfile; b: MatchProfile; value: number }[] = [];
     for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) {
@@ -257,12 +263,12 @@ export function helpRequest(ctx: GenCtx): Candidate[] {
           // Pool tags (want_*) name the pool, not a capability: only
           // needs count toward helper coverage.
           const needs = want.seeks.filter(t => !want.pools.includes(t));
-          const covered = coverage(needs, memberTags(w, id).offers);
+          const covered = coverage(needs, memberTags(w, profile).offers);
           if ((needs.length > 0 && covered === 0) || !w.get(id)?.m.prefs.formats.includes(format)
             || !boundedHelperCanRank(memberReason(w, id, { category: "help", role: "helper", format, timeSensitive: false }) === null,
               w.canMeet([a, id]))) return [];
           const acquainted = w.edgeHas(a, id, "met") || w.edgeHas(a, id, "knows") || w.edgeHas(a, id, "helped");
-          return [{ profile, value, covered, acquainted, offer: coveringOffer(w, id, needs) }];
+          return [{ profile, value, covered, acquainted, offer: coveringOffer(w, profile, needs) }];
         }).sort((x, y) => y.covered - x.covered || Number(home && y.acquainted) - Number(home && x.acquainted)
           || y.value - x.value || compareText(x.profile.id, y.profile.id));
       };
@@ -318,11 +324,15 @@ export function helpRequest(ctx: GenCtx): Candidate[] {
 
 // ---------------------------------------------------------------------------------------
 // 5. Group composer: the circles of every lane that forms them, around a shared shareable theme.
-function sharedTheme(w: World, ids: readonly MemberId[]): string | undefined {
-  const minRequired = Math.max(2, Math.ceil(ids.length / 2));
+function themeFacets(w: World, profile: MatchProfile): Facet[] {
+  return laneFacets(w, profile).filter(f => f.scope === "shareable" && (f.kind === "interest" || f.kind === "desire"));
+}
+
+function sharedTheme(w: World, profiles: readonly MatchProfile[]): string | undefined {
+  const minRequired = Math.max(2, Math.ceil(profiles.length / 2));
   const counts = new Map<string, number>();
-  for (const id of ids) {
-    const own = new Set((w.get(id)?.share ?? []).filter(f => f.kind === "interest" || f.kind === "desire").flatMap(f => f.tags.map(t => t.toLowerCase())));
+  for (const profile of profiles) {
+    const own = new Set(themeFacets(w, profile).flatMap(f => f.tags.filter(t => !t.includes(":")).map(t => t.toLowerCase())));
     for (const tag of own) counts.set(tag, (counts.get(tag) ?? 0) + 1);
   }
   const [best] = [...counts].filter(([, n]) => n >= minRequired).sort((x, y) => y[1] - x[1] || compareText(x[0], y[0]));
@@ -395,7 +405,7 @@ export function groupComposer(ctx: GenCtx): Candidate[] {
       }
       const first = profiles[0];
       const market = first && w.get(first.memberId)?.m.homeCity;
-      const theme = sharedTheme(w, ids);
+      const theme = sharedTheme(w, profiles);
       const hostId = hasMinor ? undefined : selectAdultCircleHost(w, ids, category);
       const roles: Record<MemberId, Role> = Object.fromEntries(ids.map(id => [id, id === hostId ? "host" : "guest"]));
       out.push(circleCandidate(w, circle, lane, {
@@ -404,7 +414,7 @@ export function groupComposer(ctx: GenCtx): Candidate[] {
         objective: theme ? `Small group around ${theme}` : `Small group: ${CATEGORY_LABEL[category]}`,
         anchor: theme && market ? { type: "interest", id: `${market}:${theme}`, label: theme } : undefined,
         preferredCity: market, channels: new Set(["match", "group"]),
-        evidence: Object.fromEntries(ids.map(id => [id, theme ? (w.get(id)?.share ?? []).filter(f => f.tags.some(t => t.toLowerCase() === theme)).map(f => f.id) : []])),
+        evidence: Object.fromEntries(profiles.map(p => [p.memberId, theme ? themeFacets(w, p).filter(f => f.tags.some(t => t.toLowerCase() === theme)).map(f => f.id) : []])),
         riskText: theme ?? CATEGORY_LABEL[category],
       }));
     }
@@ -466,9 +476,9 @@ export function secondEncounter(ctx: GenCtx): Candidate[] {
       && memberReason(w, a, { category, role: "peer", format, timeSensitive: false }) === null
       && memberReason(w, b, { category, role: "peer", format, timeSensitive: false }) === null;
     // Next context: the upcoming event with the most shared interests (earliest first on a tie).
-    const theirs = memberTags(w, b).interests;
+    const theirs = memberTags(w, pair.b).interests;
     const hits = new Map<NetworkEvent, number>();
-    for (const tag of memberTags(w, a).interests) if (theirs.has(tag)) for (const ev of eventsByTag.get(tag) ?? []) hits.set(ev, (hits.get(ev) ?? 0) + 1);
+    for (const tag of memberTags(w, pair.a).interests) if (theirs.has(tag)) for (const ev of eventsByTag.get(tag) ?? []) hits.set(ev, (hits.get(ev) ?? 0) + 1);
     const event = [...hits].sort((x, y) => y[1] - x[1] || x[0].start - y[0].start || compareText(x[0].id, y[0].id))
       .find(([ev]) => {
         const overlap = w.overlap([a, b], ev.start, ev.end, ev.city);
@@ -478,18 +488,20 @@ export function secondEncounter(ctx: GenCtx): Candidate[] {
     const category: Category = event?.category ?? laneCategory(pair.a.lane);
     const format: Format = event ? "event" : "one_to_one";
     if (!event && !matchesFormat(category, format)) continue;
-    const shared = ma.share.find(f => f.tags.some(t => mb.share.some(g => g.tags.includes(t))));
+    const theme = sharedTheme(w, [pair.a, pair.b]);
+    const shared = (p: MatchProfile) => themeFacets(w, p).find(f => f.tags.some(t => t.toLowerCase() === theme));
+    const first = shared(pair.a), second = shared(pair.b);
     out.push(pairCandidate(w, pair.a, pair.b, pair.value, {
       kind: "second_encounter", generator: "second_encounter", category,
       roles: { [a]: "peer", [b]: "peer" }, format,
-      objective: event ? `See each other again at ${event.title}` : `Another meetup${shared ? ` around ${shared.tags[0] ?? "a shared interest"}` : ""}`,
+      objective: event ? `See each other again at ${event.title}` : `Another meetup${theme ? ` around ${theme}` : ""}`,
       anchor: event ? { type: "event", id: event.id, label: event.title } : { type: "interaction", id: r.id },
       preferredCity: event ? event.city : ma.m.homeCity,
       fixedWindow: event ? { start: event.start, end: event.end } : undefined,
       channels: new Set(["history", ...(event ? ["event_interest"] : [])]),
-      evidence: { [a]: shared ? [shared.id] : [], [b]: mb.share.filter(g => shared?.tags.some(t => g.tags.includes(t))).map(g => g.id).slice(0, 1) },
+      evidence: { [a]: first ? [first.id] : [], [b]: second ? [second.id] : [] },
       warm: 1, confidenceHint: 0.95,
-      riskText: event ? eventRiskText(event) : (shared?.value ?? ""), riskFlags: event?.riskTags,
+      riskText: event ? eventRiskText(event) : (first?.value ?? ""), riskFlags: event?.riskTags,
     }));
   }
   return out;

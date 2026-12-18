@@ -1,7 +1,7 @@
 import {
   ALLOW_USER_STATED_CULTURAL_PREF, buildTagBitmasks, buildTagIdfTable, isBusinessDomain, isDatingDomain,
   isFriendshipDomain, projectTagsForLane, tagComplementPostings,
-  type Category, type City, type EntityMask, type MemberId, type StructuredTagRecord, type TagIdfTable, type TagLaneContext,
+  type Category, type City, type EntityMask, type Facet, type MemberId, type StructuredTagRecord, type TagIdfTable, type TagLaneContext,
 } from "@thenetwork/core";
 import {
   laneOffered, laneShape, laneSidesCompatible, standingCeiling, standingUncertaintyCeiling,
@@ -53,6 +53,7 @@ interface PackClasses {
 export interface PackVectors {
   memberships(w: World, memberId: MemberId): readonly Membership[];
   tags(w: World, entity: MatchEntity): EntityTags;
+  evidenceFacets?(w: World, entity: MatchEntity): readonly Facet[];
   standing(w: World, entity: MatchEntity): EntityStanding;
   readonly traits?: PackTraits;
   segment?(w: World, entity: MatchEntity): EntitySegment | undefined;

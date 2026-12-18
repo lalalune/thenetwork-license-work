@@ -88,6 +88,9 @@ export async function relayBlock(b: Block): Promise<void> {
       "im 12 is that ok", "i am 10 years old", "11 yo", "im 17m", "i'm 16f looking to meet",
       "hey im 15f btw", "im 16/x from brooklyn", "17m here", "I'm 18 in two weeks",
       "I'm turning 16 next month", "I'm turning 16 in May", "I turn 16 next month",
+      "I'm 15 y.o. in two years", "I'm 15 years old in two years", "I'm turning 16 in two years",
+      "I turn eighteen in three years", "I'll be 18 in 2 years", "I'm 15 y.o. in two weeks",
+      "I'm 15 y.o.", "I'm 15 y.o. in two years but I'm 17.", "I'm 18 Y.O., in three years",
       "I'll be 16 in May", "I'm almost 16", "I'm nearly 16", "almost 16",
       "I'm turning 18 next month", "I'll be 18 in May", "turning 16 next month", "16 next month",
       "I'm turning 18 today", "I'm turning 18 this month", "I'm in seventh grade and she works as a teacher",
@@ -108,15 +111,16 @@ export async function relayBlock(b: Block): Promise<void> {
     for (const t of ["I'm 15 minutes away", "I'm 29", "we met when I was in high school",
       "I'm 17m away from the bar", "im 170m from home", "I'm 5'8", "I'm 3 years into my PhD",
       "I'm 1 of 3 siblings", "I'm 2 drinks in", 'she said "I am 10 years old"',
-      "I'm 18.5 years old", "I'm 15.5 miles away", "I'm 15 y.o. in two years",
-      "I'm 15 years old in two years", "My child is 12.5 years old",
+      "I'm 18.5 years old", "I'm 15.5 miles away", "I'm 33 y.o. in two years",
+      "I'm turning 32 in two years", "My child is 12.5 years old",
       "I'm almost 30", "I'm in 12th grade as a teacher", "I'm in 12th grade, as a teacher",
       "I'm in 5th grade as a teacher", "I'm a ninth grade teacher", "I'm a high school teacher", "I'm a middle school teacher",
       'I said "I\'m in 12th grade, as a teacher at the school."', 'She said "I\'m in seventh grade, as a teacher told me."',
       "As a teacher of biology, I'm in 12th grade",
       "I'm almost 150 miles away", "I'm turning 165 degrees clockwise", "I'm turning 16.5 degrees",
       "I'm turning 12 degrees left", "I'm almost 12 miles away", "I'm fifteen minutes away",
-      "I'm turning sixteen degrees", "I'm turning 16 in two years", "Imagine I'm turning 15",
+      "I'm turning sixteen degrees", "Imagine I'm turning 16 in two years", "Imagine I'm turning 15",
+      'She said "I\'m turning 16 in two years"', "My child turns 16 in two years",
       "Imagine I'm a tenth grader", "almost 12", "12 next month",
       'She said "I\'m turning 16 next month"', 'She said "I\'m turning 12 next month"',
       'She said "I\'m a tenth grader"', 'She said "I\'m sixteen years old"',
@@ -366,6 +370,26 @@ async function clefGates(b: Block): Promise<void> {
         if (rules === "block" && r.decision === "pass") throw new Error(`Clef passed an item the rules stop (${file})`);
       }
     }
+  });
+
+  await b.run("relay + Clef: missing or invalid safety answers cannot clear a message or enter the cache", async () => {
+    const clear = fakeClef(() => ({}));
+    for (const noul of [undefined, Number.NaN, -1, 1.1]) {
+      const answers = Object.fromEntries(Object.keys(RELAY_CLEF_QUESTIONS).map(id =>
+        [id, id === "harm" ? { score: 0 } : { noul: id === "minor" ? noul : 0.02 }]));
+      let writes = 0;
+      const fetch: ClefFetch = async () => ({ ok: true, status: 200, json: async () => ({ success: true, result: { answers } }) });
+      for (const hook of [
+        clefRelayClassifier({ token: "t", accountId: "acct", fetch, record: () => { writes++; } }),
+        clefRelayClassifier({ offline: true, answers: () => ({ answers }) }),
+      ]) {
+        const item = await relayItemAsync(text("see you at seven"), baseCtx(), { hook });
+        expect([item.decision, item.rendered, item.reasons]).toEqual(["block", "", ["classifier:unavailable"]]);
+      }
+      expect(writes).toBe(0);
+    }
+    const hook = clefRelayClassifier({ token: "t", accountId: "acct", fetch: clear.fetch });
+    expect((await relayItemAsync(text("see you at seven"), baseCtx(), { hook })).decision).toBe("pass");
   });
 
   await b.run("relay + Clef: a timeout, an error, no token or an offline cache miss blocks every text (classifier:unavailable); uncertain high-risk answers block", async () => {

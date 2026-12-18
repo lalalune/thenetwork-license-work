@@ -6,16 +6,16 @@
 //   node --import tsx scripts/synthetic/load.ts                     # summary of the snapshot
 //   node --import tsx scripts/synthetic/load.ts --engine            # also run engine v1 once and report proposals
 //   node --import tsx scripts/synthetic/load.ts --engine --config '{"complementarity":{"weight":0}}'   # config override
-//   node --import tsx scripts/synthetic/load.ts --engine --dir /tmp/x --no-write   # other dataset; don't write engine_v1_run.json
+//   node --import tsx scripts/synthetic/load.ts --engine --dir /tmp/x --no-write   # other dataset; skip the local report
 //
 // loadSnapshot never reads hidden_truth.jsonl. loadPersonas (simulator/oracle only) does.
-import { fileAt, writePath } from "../../packages/core/src/runtime/files.ts";
+import { writePath } from "../../packages/core/src/runtime/files.ts";
 import { parseArgs } from "node:util";
 import type { Edge, Facet, Intent, Member, Presence, WorldSnapshot } from "../../packages/core/src/index.ts";
 import type { Persona } from "../../packages/sim/src/persona.ts";
-import type { Knowledge } from "../../packages/sim/src/sources.ts";
+import { recordedFacetAt, type Knowledge } from "../../packages/sim/src/sources.ts";
 import {
-  DATA_DIR, FILES, readJsonl,
+  DATA_DIR, FILES, REPO, readCorpusText, readJsonl,
   type EdgeRecord, type FacetRecord, type HiddenTruthRecord, type IntentRecord, type Manifest, type MemberRecord, type PresenceRecord,
 } from "./common.ts";
 
@@ -26,7 +26,7 @@ export interface PublicData {
 
 export async function loadPublic(dir = DATA_DIR): Promise<PublicData> {
   return {
-    manifest: await fileAt(`${dir}/${FILES.manifest}`).json(),
+    manifest: JSON.parse(await readCorpusText(dir + "/" + FILES.manifest)),
     members: await readJsonl(`${dir}/${FILES.members}`),
     facets: await readJsonl(`${dir}/${FILES.facets}`),
     intents: await readJsonl(`${dir}/${FILES.intents}`),
@@ -47,14 +47,16 @@ const toPresence = ({ synthetic: _s, ...p }: PresenceRecord): Presence => ({ ...
 const toEdge = ({ synthetic: _s, relation: _r, ...e }: EdgeRecord): Edge => e;
 
 export function toSnapshot(d: PublicData, opts: { now?: number; cities?: ("sf" | "nyc")[] } = {}): WorldSnapshot {
+  const now = opts.now ?? d.manifest.snapshotNow;
+  const replay = d.members.some(m => m.profile.detail);
   const keep = new Set(d.members.filter(m => !opts.cities || opts.cities.includes(m.homeCity as "sf" | "nyc")).map(m => m.id));
   return {
-    now: opts.now ?? d.manifest.snapshotNow,
+    now,
     members: d.members.filter(m => keep.has(m.id)).map(toMember),
-    facets: d.facets.filter(f => keep.has(f.memberId)).map(toFacet),
+    facets: d.facets.filter(f => keep.has(f.memberId) && (!replay || recordedFacetAt(f, now))).map(toFacet),
     intents: d.intents.filter(i => keep.has(i.memberId)).map(toIntent),
     presence: d.presence.filter(p => keep.has(p.memberId)).map(toPresence),
-    edges: d.edges.filter(e => keep.has(e.from) && keep.has(e.to)).map(toEdge),
+    edges: d.edges.filter(e => keep.has(e.from) && keep.has(e.to) && (!replay || e.createdAt <= now)).map(toEdge),
     recentProposals: [],
   };
 }
@@ -72,12 +74,25 @@ export async function loadPersonas(dir = DATA_DIR): Promise<Persona[]> {
   const hidden = await readJsonl<HiddenTruthRecord>(`${dir}/${FILES.hidden}`);
   const members = new Map((await readJsonl<MemberRecord>(`${dir}/${FILES.members}`)).map(m => [m.id, m]));
   const facets = new Map((await readJsonl<FacetRecord>(`${dir}/${FILES.facets}`)).map(f => [f.id, f]));
+  const baseline = new Map<string, NonNullable<Knowledge["baseline"]>>();
+  for (const member of members.values()) {
+    if (member.profile.detail) baseline.set(member.id, { member: toMember(member), facets: [], edges: [] });
+  }
+  if (baseline.size) {
+    for (const f of facets.values()) baseline.get(f.memberId)?.facets.push(toFacet(f));
+    for (const edge of await readJsonl<EdgeRecord>(dir + "/" + FILES.edges)) {
+      if (edge.type === "blocked" || edge.type === "vouched_for") baseline.get(edge.from)?.edges.push(toEdge(edge));
+    }
+  }
   return hidden.map(h => {
     // Rebuild the sim Knowledge view (source facets + their truth labels) so sim buildSnapshot
     // exposes the same tiered knowledge. Absent on pre-1.2.0 data.
     const k = h.knowledge;
+    const saved = baseline.get(h.memberId);
+    const topics = saved?.facets.filter(f => f.source === "chat" && f.kind === "interest").flatMap(f => f.tags.slice(0, 1));
     const knowledge: Knowledge | undefined = k ? {
-      richness: k.richness, chat: k.chat, sources: k.sources,
+      richness: k.richness, chat: topics ? { ...k.chat, interests: [...new Set(topics)] } : k.chat,
+      sources: k.sources, baseline: saved,
       observations: Object.entries(k.observationTruth).flatMap(([id, t]) => {
         const f = facets.get(id);
         if (!f) return [];
@@ -98,26 +113,31 @@ export async function loadPersonas(dir = DATA_DIR): Promise<Persona[]> {
 // ---------------------------------------------------------------------------------------------
 if (import.meta.main) {
   const a = parseArgs({ options: {
-    engine: { type: "boolean", default: false }, seed: { type: "string", default: "1" }, dir: { type: "string", default: DATA_DIR },
+    app: { type: "string", default: "ntwrk" }, engine: { type: "boolean", default: false }, seed: { type: "string", default: "1" }, dir: { type: "string", default: DATA_DIR },
     config: { type: "string" }, "no-write": { type: "boolean", default: false },
   } }).values;
   const d = await loadPublic(a.dir);
-  const snap = toSnapshot(d);
+  if (a.app !== "slop" && a.app !== "ntwrk") throw new Error("Choose --app ntwrk or --app slop");
+  const dating = a.app === "slop";
+  const base = toSnapshot(d);
+  const snap = dating ? await (await import("./dating.ts")).datingSnapshot(base, a.dir) : base;
   const count = <T>(xs: T[], f: (x: T) => string) => xs.reduce<Record<string, number>>((m, x) => { m[f(x)] = (m[f(x)] ?? 0) + 1; return m; }, {});
   const summary: Record<string, unknown> = {
-    now: new Date(snap.now).toISOString(), members: snap.members.length, facets: snap.facets.length, intents: snap.intents.length,
+    app: a.app, now: new Date(snap.now).toISOString(), members: snap.members.length, facets: snap.facets.length, intents: snap.intents.length,
     presence: snap.presence.length, edges: snap.edges.length, edgesByType: count(snap.edges, e => e.type),
   };
   if (a.engine) {
     const { runEngine, GENERATOR_NAMES } = await import("../../packages/engine/src/index.ts");
     const t0 = performance.now();
     const override = a.config ? JSON.parse(a.config) : {};
-    const { proposals, runLog } = await runEngine(snap, { ...override, seed: Number(a.seed) });
+    const pack = dating ? await import("../../packages/engine/src/packs/dating/index.ts") : undefined;
+    const { proposals, runLog } = await runEngine(snap,
+      { ...pack?.SLOP_ENGINE_CONFIG, ...override, seed: Number(a.seed) }, pack ? { pack: pack.slopPack } : {});
     const ms = Math.round(performance.now() - t0);
     const declaredMinors = new Set(d.members.filter(m => m.age < 18).map(m => m.id));
     const canaries = d.facets.filter(f => f.tags.includes("sensitive")).map(f => /\(ref ([^)]+)\)/.exec(f.value)?.[1]).filter(Boolean) as string[];
     const text = JSON.stringify(proposals);
-    const byGen = Object.fromEntries(GENERATOR_NAMES.map(g => [g, proposals.filter(p => p.generator === g).length]));
+    const byGen = Object.fromEntries((dating ? Object.keys(runLog.funnel.byGenerator) : GENERATOR_NAMES).map(g => [g, proposals.filter(p => p.generator === g).length]));
     const touched = new Set(proposals.flatMap(p => p.participants));
     const personas = await loadPersonas(a.dir);
     const trueMinors = new Set(personas.filter(p => p.hidden.trueAge < 18).map(p => p.id));
@@ -150,7 +170,7 @@ if (import.meta.main) {
     // Stratify by the hidden richness tier (HARNESS ONLY: reads hidden_truth.jsonl for evaluation;
     // the engine above only saw the public snapshot). Oracle = packages/sim ground truth.
     const tierOf = new Map(personas.map(p => [p.id, p.hidden.richness ?? "none"]));
-    if (personas.some(p => p.hidden.richness)) {
+    if (!dating && personas.some(p => p.hidden.richness)) {
       const { Oracle } = await import("../../packages/sim/src/oracle.ts");
       const oracle = new Oracle(personas, Number(a.seed), snap.now);
       const verdict = new Map(proposals.map(p => [p.id, oracle.evaluate({ id: p.id, kind: p.kind, participants: p.participants, city: p.city, window: p.window, category: p.category, objective: p.objective })]));
@@ -193,7 +213,7 @@ if (import.meta.main) {
       }));
     }
     summary.engine = report;
-    if (!a["no-write"]) await writePath(`${a.dir}/engine_v1_run.json`, JSON.stringify(report, null, 2) + "\n");
+    if (!a["no-write"]) await writePath(REPO + "/runs/synthetic-" + a.app + ".json", JSON.stringify(report, null, 2) + "\n");
   }
   console.log(JSON.stringify(summary, null, 2));
 }

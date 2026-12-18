@@ -8,7 +8,7 @@ One app that shows everything happening between members of The Network: every pe
 
 | | Game mode (synthetic, "mock") | Real-world mode (production) |
 |---|---|---|
-| Members | The 250 synthetic NYC members of `data/synthetic/v1` (`--city all` adds the 250 SF members), or a generated world of any size | `network.members` in Postgres |
+| Members | The 250 synthetic NYC members of the [pinned dataset](../data/synthetic/README.md) installed with `pnpm run data:sync` (`--city all` adds the 250 SF members), or a generated world of any size | `network.members` in Postgres |
 | Time | Simulated (SimClock): play, pause, step an hour or a day, speed 1 min/s to 2 days/s | Wall clock; polls the database |
 | Behaviour | Persona agents decide from hidden truth; the oracle decides how meetings really go | What actually happened (rows in the database) |
 | Network | The consent-first Network (`packages/network`, [design](network.md)) by default, or the simple `StubNetwork` (`--network stub`) | What actually happened (rows in the database) |

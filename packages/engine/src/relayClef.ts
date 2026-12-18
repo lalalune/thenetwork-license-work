@@ -20,7 +20,7 @@ import { cloudflareAiToken, devLoopbackUrl, fenceUntrusted, UNTRUSTED_NOTE } fro
 import { fileAt } from "../../core/src/runtime/files.ts";
 import { sha256, stableStringify } from "./hash.ts";
 import { maskPii } from "../../core/src/pii.ts";
-import { CLEF_PRICE_PER_M_INPUT, ClefError, clefFeatureNames, clefFeatureRow, clefRun, type ClefCallOptions, type ClefModel, type ClefQuestion, type ClefResult } from "./packs/dating/clef.ts";
+import { CLEF_PRICE_PER_M_INPUT, ClefError, clefFeatureNames, clefFeatureRow, clefNumericAnswer, clefRun, type ClefCallOptions, type ClefModel, type ClefQuestion, type ClefResult } from "./packs/dating/clef.ts";
 import type { RelayClassifierHook, RelayClassifierInput, RelayClassifierOutput } from "./relay.ts";
 
 /** Bump when a question's id or wording changes: cache keys and fitted weights refer to it. */
@@ -292,6 +292,11 @@ export function clefRelayClassifier(opts: ClefRelayOptions = {}): RelayClassifie
         const status = e instanceof ClefError ? e.status : undefined;
         return fallback(status === 408 ? "timeout" : "error", status);
       } finally { if (timer) clearTimeout(timer); }
+    }
+    for (const [id, question] of Object.entries(questions)) {
+      if (!clefNumericAnswer(question, result.answers?.[id])) return fallback("error");
+    }
+    if (outcome === "ok") {
       try { await opts.record?.(key, result); } catch { /* a cache write failure does not change the decision */ }
     }
     const { x, confidence } = clefFeatureRow(questions, result.answers);

@@ -25,6 +25,8 @@ import type { FeedbackRecord, InteractionRecord, SafetyHold } from "@thenetwork/
 import { Rng, hash32 } from "@thenetwork/core";
 import { zipInfo, type SlopCity } from "./geo.ts";
 import { appearanceFacet, canRatePhotos } from "@thenetwork/engine/src/packs/slop/appearance.ts";
+import { extractSlopProfile, slopOnboardTags } from "@thenetwork/engine/src/packs/slop/extract.ts";
+import { interestAnswer, typeAnswer } from "./answers.ts";
 import { TASTE_DIMS, type RichnessTier, type SlopPersona } from "./persona.ts";
 import { bodyPref, bodyPrefStated, ratedBodyType, type BodyTypeModel } from "./bodyType.ts";
 
@@ -92,6 +94,7 @@ export function verificationFacets(p: SlopPersona, joinedAt: number, v: Verifica
  *  - widen: a member asked "would you consider people up to <miles> mi?" agrees with p = agree.
  */
 export interface PlatformModel {
+  textIntake?: boolean;
   /**
    * Photo in the probe: `consent` = share of adults who agreed to show their photo to a match
    * (default 1). Whether a probe carries a photo is decided by the engine's `probePhotoRefs`, the
@@ -217,7 +220,7 @@ export const asCoreCity = (c: SlopCity): City => c as unknown as City;
 const tag = (dim: string, x: number) => `${dim}=${x >= 0 ? "+" : ""}${x.toFixed(2)}`;
 
 /** Facets the agent extracted for one persona (deterministic per persona; no hidden truth). */
-export function slopFacetsOf(p: SlopPersona, joinedAt: number, learned?: ReadonlySet<SlopAskField>): Facet[] {
+export function slopFacetsOf(p: SlopPersona, joinedAt: number, learned?: ReadonlySet<SlopAskField>, textIntake = false): Facet[] {
   const S = p.stated, tier = p.hidden.richness, K = knowsWith(KNOWS[tier], learned);
   const minor = !canBeMatched(S.claimedAge);
   const r = new Rng(hash32("slop-knows", p.id));
@@ -252,11 +255,24 @@ export function slopFacetsOf(p: SlopPersona, joinedAt: number, learned?: Readonl
     f("fact", `politics: ${v.politics}`, [`slop:politics:${v.politics}`], "agent_private");
   }
   if (K.dealbreakers) for (const d of S.dealbreakers) f("boundary", `dealbreaker: ${d.replace(/_/g, " ")}`, [`slop:dealbreaker:${d}`], "agent_private");
-  for (const t of S.interests) if (r.next() < K.interests)
-    f("interest", t.replace(/_/g, " "), [t], (hash32("share", p.id, t) % 10) < 6 ? "shareable" : "matchable");
+  const interests = S.interests.filter(() => r.next() < K.interests);
+  if (textIntake) {
+    if (!minor && (interests.length || K.type)) {
+      const profile = extractSlopProfile([
+        { text: interestAnswer(interests), asked: "interests" },
+        ...(K.type ? [typeAnswer(S.wantsTraits, S.selfTraits)] : []),
+      ]);
+      for (const { kind, tag, scope, confidence } of slopOnboardTags(profile).tags) {
+        if (kind !== "interest" && !tag.startsWith("slop:wants:") && !tag.startsWith("slop:self:")) continue;
+        f(kind, tag, [tag], scope, { id: `${p.id}:app:${tag}`, confidence });
+      }
+    }
+  } else {
+    for (const t of interests) f("interest", t.replace(/_/g, " "), [t], (hash32("share", p.id, t) % 10) < 6 ? "shareable" : "matchable");
+  }
   if (K.activities) for (const a of S.activities) f("preference", `first date idea: ${a.replace(/_/g, " ")}`, [`slop:activity:${a}`], "matchable");
   for (const s of S.usuallyFree) if (r.next() < K.availability) f("availability_pattern", `usually free ${s.replace("_eve", " evening").replace("_day", " daytime")}`, [`slop:free:${s}`], "agent_private");
-  if (K.type) {
+  if (K.type && !textIntake) {
     f("preference", "their type (stated)", TASTE_DIMS.map((d, i) => `slop:wants:${tag(d, S.wantsTraits[i]!)}`), "agent_private");
     f("fact", "how they describe themselves", TASTE_DIMS.map((d, i) => `slop:self:${tag(d, S.selfTraits[i]!)}`), "matchable");
   }
@@ -296,7 +312,7 @@ export function buildSlopSnapshot(personas: readonly SlopPersona[], state: SlopN
   for (const p of personas) {
     members.push(slopMemberOf(p, joinedAt, state));
     const learned = state.learned?.get(p.id);
-    facets.push(...slopFacetsOf(p, joinedAt, learned));
+    facets.push(...slopFacetsOf(p, joinedAt, learned, state.platform?.textIntake));
     if (state.verification) facets.push(...verificationFacets(p, joinedAt, state.verification));
     // Iteration 4: a stated body-type preference (agent_private; adults only, like everything romantic).
     const bpref = state.bodyTypes && canBeMatched(p.stated.claimedAge) ? bodyPref(p.id, state.bodyTypes) : undefined;

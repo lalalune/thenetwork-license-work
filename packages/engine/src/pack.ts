@@ -14,8 +14,8 @@ import { teenFriendCategory, type MatchLane } from "../../core/src/generated/mat
 import type { ActivityType } from "./packs/network/activities.ts";
 import type { AttentionConfig, EngineConfig } from "./config.ts";
 import type { GenCtx } from "./genkit.ts";
-import type { Candidate, Format, Role } from "./types.ts";
-import type { Interval, MemberIndex, RomanceProfile, World } from "./world.ts";
+import type { Candidate, EngineInput, Format, Role } from "./types.ts";
+import type { Interval, MemberIdResolver, MemberIndex, RomanceProfile, World } from "./world.ts";
 import type { SelectionResult } from "./policy.ts";
 import type { EngineRng as Rng } from "@thenetwork/core";
 import type { Scored } from "./scoring.ts";
@@ -87,6 +87,7 @@ export interface MemberConstraints {
 }
 
 export interface Ontology {
+  projectEvidence?(snapshot: EngineInput, canonical: MemberIdResolver): EngineInput;
   lanes: readonly LaneDef[];
   /** Roles that give (provider, helper, host, connector): contribution budgets, receiving-state rule, load. */
   contributorRoles: ReadonlySet<Role>;
@@ -193,9 +194,7 @@ export interface SelectionPolicy {
   assign?(w: World, scored: readonly Scored[], ctx: AssignContext): SelectionResult;
   /** Ask-before-proposing questions by reason (policy.ts planAsks). */
   askQuestions: Readonly<Record<string, string>>;
-  /** Whether the pack's extra asks are on under this config (networkPack: cfg.romance.requireStatedPrefs). */
   extraAsksEnabled?(cfg: EngineConfig): boolean;
-  /** Pack asks per member (networkPack: the romance-preferences ask). `add(reason, intentId)` emits one. */
   extraAsks?(w: World, id: MemberId, mi: MemberIndex, lastAsk: (reasons: string[]) => number, add: (reason: string, intentId?: string) => void): void;
 }
 

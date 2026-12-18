@@ -133,6 +133,7 @@ export function extraOf(res: SlopRunResult, m: SlopMetrics): Extra {
 
 /** A world spec for an arm: verification and the iteration-2 platform features (snapshot.ts PlatformModel). */
 export interface WorldSpec {
+  textIntake?: boolean;
   verification?: boolean; photos?: number; /** Share of adults who consent to show their photo to a match (default 1). */ photoConsent?: number; relay?: boolean | Partial<NonNullable<PlatformModel["relay"]>>; review?: number; widen?: boolean;
   /** Iteration 3: appearance rater (noise, bias), post-date check-in reports, catfish share of the population. */
   rater?: boolean | Partial<NonNullable<PlatformModel["rater"]>>; checkin?: boolean; catfish?: number;
@@ -142,6 +143,7 @@ export interface WorldSpec {
 }
 export function worldOptions(w: WorldSpec = {}): { verification?: VerificationModel; platform?: PlatformModel; adversaryShares?: { catfish: number }; bodyTypes?: BodyTypeModel; statedOpenness?: boolean } {
   const platform: PlatformModel = {};
+  if (w.textIntake) platform.textIntake = true;
   if (w.rater) platform.rater = { ...RATER_DEFAULTS, ...(typeof w.rater === "object" ? w.rater : {}) };
   if (w.checkin) platform.checkin = { ...CHECKIN_DEFAULTS };
   if (w.photos !== undefined) platform.photos = { noiseSd: w.photos, ...(w.photoConsent !== undefined ? { consent: w.photoConsent } : {}) };

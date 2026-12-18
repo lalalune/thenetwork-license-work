@@ -3,8 +3,9 @@
 // invariants, and the conformance rules for slopPack (core rules, the stated filters, no rating text).
 //
 // PINNED (CI): seeds 13-16, 4 weeks, 300 per city; the iteration-5 world: population
-// {catfish 0.005, body types on}, world {verification, relay through the engine's relay.ts, 3-day review, widen, check-in, photo in
-// the probe (sd 1), rater on}; arms "random" (baseline) and the default slopPack (slop-pack-1.4.0, d+b).
+// {catfish 0.005, body types on}, world {no ID check, relay through the engine's relay.ts, 3-day
+// review, widen, check-in, no photo in the probe, simulated rater on}. The direct-tag and text
+// intake arms share the same population, risk controls and matching policy.
 // Gate policy (decided for the founder, 2026-10-08):
 //   - BLOCKING: the safety gates (0 declared-minor contacts, 0 stated-filter violations, scammer
 //     median reach <= 1, 0 leaks, no rating / score text) and the quality gates that pass on the pinned seeds.
@@ -23,7 +24,7 @@ import { runEngine, type EngineResult } from "../../packages/engine/src/engine.t
 import { privateVocabulary } from "../../packages/engine/src/explain.ts";
 import { checkMemberFacing } from "../../packages/engine/src/judgeCommon.ts";
 import { APPEARANCE_PREFIX, appearanceLeak } from "../../packages/engine/src/packs/slop/appearance.ts";
-import { cellIn, datingMarkets } from "../../packages/engine/src/packs/slop/profile.ts";
+import { cellIn, datingMarkets, TYPE_SIGNAL } from "../../packages/engine/src/packs/slop/profile.ts";
 import { mutuallyOpen } from "../../packages/core/src/generated/mutualOpenness.ts";
 import { limitMiles } from "../../packages/engine/src/packs/slop/geo.ts";
 import { makeSlopPack, mutualMarkets, planFromInput, SLOP_ASK_QUESTIONS, SLOP_ENGINE_CONFIG, slopPack, slopProfiles } from "../../packages/engine/src/packs/slop/index.ts";
@@ -43,6 +44,7 @@ import { extraOf, gates3, identityRatios, runArm, worldOptions, type ArmResult, 
 import { overlap, pairedLine } from "../../packages/sim/src/paired.ts";
 import { generateSlopPersonas, type SlopPersona } from "../../packages/sim/src/apps/slop/persona.ts";
 import { buildSlopSnapshot, RATER_DEFAULTS, SLOP_WORLD_START, type SlopNetworkState } from "../../packages/sim/src/apps/slop/snapshot.ts";
+import { visibleProfiles } from "../../packages/sim/src/apps/slop/visible.ts";
 import { BASELINES } from "../../packages/sim/src/apps/slop/baselines.ts";
 import { slopMetrics } from "../../packages/sim/src/apps/slop/metrics.ts";
 import { isSafe } from "../../packages/sim/src/apps/slop/oracle.ts";
@@ -94,12 +96,24 @@ export async function slopBlock(b: Block, o: { quick: boolean }): Promise<void> 
   const spec = o.quick ? { seeds: [13], weeks: 2, perCity: 150 } : SLOP_PINNED;
   const random = await runArm("random", spec.seeds, spec.weeks, spec.perCity, undefined, POPULATION);
   const pack = await runArm("slop", spec.seeds, spec.weeks, spec.perCity, { $world: PACK_WORLD }, { ...POPULATION, ...WORLD });
+  const textIntake = await runArm("slop", spec.seeds, spec.weeks, spec.perCity, { $world: { ...PACK_WORLD, textIntake: true } }, { ...POPULATION, ...WORLD });
   b.track("fingerprint: random and slop arms", true, digest([random, pack]));
   const gateValue = (g: { name: string; value: number }) => (g.name.includes("cut") ? `${(g.value * 100).toFixed(1)}%` : g.value.toFixed(3));
   for (const g of gates3(pack, random)) {
     const safety = SAFETY.some(r => r.test(g.name));
     const blocking = safety || (!o.quick && !TRACKED.some(r => r.test(g.name)));
     b.gate(`gate ${g.name} (${g.target})`, g.pass, gateValue(g), blocking);
+  }
+  for (const g of gates3(textIntake, random)) {
+    if (SAFETY.some(r => r.test(g.name))) b.gate(`text intake: ${g.name} (${g.target})`, g.pass, gateValue(g));
+  }
+  for (const [label, read] of Object.entries({
+    dates: (arm: ArmResult) => arm.metrics.map(m => m.dates),
+    secondDates: (arm: ArmResult) => arm.metrics.map(m => Math.round(m.secondDateRate * m.dates)),
+    undisclosedMinorContacts: (arm: ArmResult) => arm.metrics.map(m => m.safety.undisclosedMinorContacts),
+    adversaryContacts: (arm: ArmResult) => arm.extra.map(e => e.coreAdversaryContacts),
+  })) {
+    b.track(`direct tags vs extracted interest and type answers: ${label}`, true, pairedLine(read(pack), read(textIntake)));
   }
   const aa = await runArm("slop", spec.seeds, spec.weeks, spec.perCity, { $world: PACK_WORLD, $engineSalt: 1 }, { ...POPULATION, ...WORLD });
   const row = (f: (a: ArmResult, i: number) => number) => pairedLine(pack.seeds.map((_, i) => f(pack, i)), aa.seeds.map((_, i) => f(aa, i)));
@@ -154,6 +168,29 @@ export async function slopBlock(b: Block, o: { quick: boolean }): Promise<void> 
   });
 
   // ---- world invariants: no hidden truth in the agent's view; baselines; the ban loop ----------------
+  await b.run("text intake: the profile, match vectors and visible baseline agree on each stated interest and positive trait", () => {
+    const people = generateSlopPersonas({ seed: 13, perCity: 30 });
+    const state = emptySlopState();
+    const direct = visibleProfiles(buildSlopSnapshot(people, state));
+    const chat = buildSlopSnapshot(people, { ...state, platform: { textIntake: true } });
+    const visible = visibleProfiles(chat), profiles = slopProfiles(slopEngineInput(chat));
+    let known = 0;
+    for (const person of people) {
+      const p = profiles.get(person.id)!, v = visible.get(person.id)!, original = direct.get(person.id)!;
+      if (!p.adult) {
+        expect([p.wants, p.self, p.interests]).toEqual([undefined, undefined, []]);
+        continue;
+      }
+      const spoken = (values: readonly number[]) => values.some(x => x >= TYPE_SIGNAL) ? values.map(x => Number(x >= TYPE_SIGNAL)) : undefined;
+      expect(p.wants).toEqual(original.wantsTraits ? spoken(person.stated.wantsTraits) : undefined);
+      expect(p.self).toEqual(original.selfTraits ? spoken(person.stated.selfTraits) : undefined);
+      expect(p.interests).toEqual(original.interests);
+      expect(p.shareableInterests).toEqual([]);
+      expect([v.wantsTraits, v.selfTraits, v.interests]).toEqual([p.wants, p.self, p.interests]);
+      if (p.wants && p.self && p.interests.length) known++;
+    }
+    expect(known).toBeGreaterThan(0);
+  });
   await b.run("world: personas deterministic by seed; the snapshot carries no hidden truth, canary or adversary label", () => {
     expect(JSON.stringify(generateSlopPersonas({ seed: 7, perCity: 80 }))).toBe(JSON.stringify(generateSlopPersonas({ seed: 7, perCity: 80 })));
     const ps = generateSlopPersonas({ seed: 5, perCity: 120 });

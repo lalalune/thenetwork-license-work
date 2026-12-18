@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { DAY, HOUR, localParts, type MemberId, type RunRecord } from "../../packages/core/src/index.ts";
+import { DAY, HOUR, hash32, localParts, Rng, type MemberId, type RunRecord } from "../../packages/core/src/index.ts";
 import { Mini } from "../../packages/network/test/mini.ts";
 import { planFromInput, slopProfiles, SLOP_ASK_QUESTIONS, SLOP_ONBOARD_QUESTIONS } from "../../packages/engine/src/packs/slop/index.ts";
 import { findLeaks } from "../../packages/core/src/guard.ts";
@@ -14,6 +14,8 @@ import { styleViolations } from "../../packages/network/src/copy.ts";
 import { appWiring, SLOP_READBACK, zipForArea } from "../../packages/network/service/packs.ts";
 import { PERSON_DAILY_CAP } from "../../packages/network/service/service.ts";
 import { Block, digest, expect } from "./gate.ts";
+import { interestAnswer, typeAnswer } from "../../packages/sim/src/apps/slop/answers.ts";
+import { TASTE_DIMS } from "../../packages/sim/src/apps/slop/persona.ts";
 
 export const SLOP_LIVE_PINNED = { seeds: [21, 22], days: 30, n: 80 };
 /** The reviewer of record in this block: a human who approves everything (the worst case). */
@@ -95,6 +97,12 @@ export function slopAnswer(p: Persona, reason: string): string {
     case "slop_widen": return "Sure, that's fine.";
     case "slop_trans_openness": return "Rather not say.";
     case "slop_shown_to": return "Neither.";
+    case "slop_interests": return interestAnswer(p.public.statedInterests) || "I'd rather skip that.";
+    case "slop_type": {
+      const r = new Rng(hash32("slop-live-type", p.id));
+      const traits = () => TASTE_DIMS.map(() => r.normal(0, 1));
+      return typeAnswer(traits(), traits()) || "I don't have a type.";
+    }
     case "slop_activities": return "Coffee or a walk.";
     case "slop_free": return "Thursday evenings and Saturday afternoons.";
     default: return `I'm a ${p.gender} looking for ${seeks}, ${lo}-${hi}, within 10 miles${zip ? ` of ${zip}` : ""}.`;

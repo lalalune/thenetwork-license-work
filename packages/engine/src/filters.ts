@@ -600,7 +600,7 @@ function screeningReason(check: ScreeningCheck, w: World, c: Candidate, usage?: 
 type LaneSeats = Pick<Candidate, "participants" | "lane" | "entities">;
 
 /** A participant's profile in the lane: the entity the candidate names for it, else its own membership. */
-function laneProfile(w: World, c: LaneSeats, id: MemberId, lane: MatchLane): MatchProfile | undefined {
+export function laneProfile(w: World, c: LaneSeats, id: MemberId, lane: MatchLane): MatchProfile | undefined {
   const entity = c.entities?.[id];
   const profile = entity === undefined ? w.match.profileIn(id, lane) : w.match.profile(entity);
   return profile?.lane === lane && profile.memberId === id ? profile : undefined;
